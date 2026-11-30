@@ -1,5 +1,6 @@
 package com.ahmed.zaghlolremote
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.Discovery -> DiscoveryScreen(vm)
                             is Screen.Pairing -> PairingScreen(vm, s.tv)
                             is Screen.Remote -> RemoteScreen(vm, s.tv)
+                            is Screen.Diagnostics -> DiagnosticsScreen(vm)
                         }
                     }
                 }
@@ -220,12 +226,81 @@ private fun DiscoveryScreen(vm: RemoteViewModel) {
 
         Spacer(Modifier.height(16.dp))
         OutlinedButton(onClick = { vm.refreshDiscovery() }) { Text("دوّر تاني") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { vm.openDiagnostics() }) { Text("سجل التشخيص") }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "لو الريموت مش شغال، افتح سجل التشخيص وابعت لنا نسخة منه — بيوضح بالظبط الجلسة بتموت فين.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.secondary
+        )
         Spacer(Modifier.height(12.dp))
         Text(
             "لازم الموبايل والشاشة يكونوا على نفس شبكة الواي فاي. أول مرة هتحتاج تكتب كود الاقتران اللي هيظهر على الشاشة، وبعدها الاتصال بيكون تلقائي.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.secondary
         )
+    }
+}
+
+/**
+ * Diagnostics log screen: the full session timeline (newest first) with a
+ * share button. When the remote misbehaves, this log shows exactly where
+ * the session died — TLS handshake, configure exchange, pings sent and
+ * answered, send failures, read-loop exits, reconnect attempts.
+ */
+@Composable
+private fun DiagnosticsScreen(vm: RemoteViewModel) {
+    val lines by vm.diagLines.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text("سجل التشخيص", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "كل اللي حصل بين التطبيق والشاشة — الاقتران، الجلسة، الـ ping، والأخطاء. الأحدث فوق.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.secondary
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "سجل تشخيص زغلول ريموت")
+                    putExtra(Intent.EXTRA_TEXT, vm.shareDiagText())
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "مشاركة سجل التشخيص"))
+            }) { Text("مشاركة السجل") }
+            OutlinedButton(onClick = { vm.clearDiag() }) { Text("مسح السجل") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.closeDiagnostics() }) { Text("رجوع") }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (lines.isEmpty()) {
+            Text(
+                "السجل فاضي — اعمل اتصال بالشاشة الأول وهتظهر الأحداث هنا.",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(lines.asReversed()) { line ->
+                    Text(
+                        text = line,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 package com.ahmed.zaghlolremote.atv
 
+import com.ahmed.zaghlolremote.diag.DiagLog
 import com.ahmed.zaghlolremote.tv.proto.PoloProto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -43,6 +45,7 @@ class AtvPairingClient(
         val s = sslContext.socketFactory.createSocket() as SSLSocket
         s.connect(InetSocketAddress(host, port), 5000)
         s.startHandshake()
+        DiagLog.log("اقتران", "مصافحة TLS نجحت مع $host:$port — شهادة ${AtvCertificateStore.fingerprint(identity.certificate)}")
         serverCert = s.session.peerCertificates[0] as X509Certificate
         socket = s
         input = s.inputStream
@@ -87,8 +90,12 @@ class AtvPairingClient(
             val configAck = receive() ?: return@withContext Result.Error("الشاشة قفلت الاتصال")
             if (!configAck.hasConfigurationAck()) return@withContext Result.Error("رد غير متوقع من الشاشة")
 
+            DiagLog.log("اقتران", "تبادل الاقتران اكتمل — الكود ظهر على الشاشة")
             Result.AwaitingPin
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            DiagLog.log("اقتران", "استثناء أثناء تبادل الاقتران: ${e.javaClass.simpleName}: ${e.message}")
             Result.Error(e.message ?: "خطأ في الاتصال")
         }
     }
@@ -123,8 +130,17 @@ class AtvPairingClient(
             }.build())
 
             val ack = receive() ?: return@withContext Result.Error("الشاشة قفلت الاتصال")
-            if (ack.hasSecretAck()) Result.Success else Result.Error("الشاشة رفضت الكود")
+            if (ack.hasSecretAck()) {
+                DiagLog.log("اقتران", "الشاشة قبلت الكود (secret ack)")
+                Result.Success
+            } else {
+                DiagLog.log("اقتران", "الشاشة رفضت الكود (مفيش secret ack)")
+                Result.Error("الشاشة رفضت الكود")
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            DiagLog.log("اقتران", "استثناء أثناء تأكيد الكود: ${e.javaClass.simpleName}: ${e.message}")
             Result.Error(e.message ?: "خطأ أثناء تأكيد الكود")
         }
     }

@@ -1,6 +1,7 @@
 package com.ahmed.zaghlolremote.atv
 
 import android.content.Context
+import com.ahmed.zaghlolremote.diag.DiagLog
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.Extension
@@ -67,6 +68,23 @@ object AtvCertificateStore {
     private const val PREFS = "zaghlol_remote_atv_certs"
     private const val CLIENT_NAME = "Zaghlol Remote"
 
+    /**
+     * Short SHA-256 fingerprint of a certificate (first 16 hex chars).
+     * Safe to log and share: it identifies the certificate without
+     * revealing any key material. Pairing and the remote session must
+     * show the SAME fingerprint — if they don't, the TV sees a different
+     * "device" and drops the session.
+     */
+    fun fingerprint(cert: X509Certificate): String {
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val hash = digest.digest(cert.encoded)
+            hash.joinToString("") { "%02x".format(it) }.take(16)
+        } catch (_: Exception) {
+            "?"
+        }
+    }
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -83,6 +101,7 @@ object AtvCertificateStore {
                 val cert = cf.generateCertificate(certBytes.inputStream()) as X509Certificate
                 val keySpec = java.security.spec.PKCS8EncodedKeySpec(keyBytes)
                 val privateKey = java.security.KeyFactory.getInstance("RSA").generatePrivate(keySpec)
+                DiagLog.log("شهادة", "حمّلت الشهادة المحفوظة للشاشة ($host): ${fingerprint(cert)}")
                 return ClientIdentity(privateKey, cert)
             } catch (_: Exception) {
                 // fall through and regenerate if stored data is corrupt
@@ -96,6 +115,7 @@ object AtvCertificateStore {
             // exception text (e.g. "no such algorithm: SHA256WITHRSA").
             throw IllegalStateException("تعذر إنشاء شهادة الاقتران على هذا الهاتف", e)
         }
+        DiagLog.log("شهادة", "أنشأت شهادة جديدة للشاشة ($host): ${fingerprint(identity.certificate)}")
         p.edit()
             .putString("cert_$host", android.util.Base64.encodeToString(identity.certificate.encoded, android.util.Base64.NO_WRAP))
             .putString("key_$host", android.util.Base64.encodeToString(identity.privateKey.encoded, android.util.Base64.NO_WRAP))

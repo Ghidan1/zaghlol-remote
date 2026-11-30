@@ -56,25 +56,31 @@ jobs:
           path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error
 
-      - name: Publish release v2.0.3 (phone app)
+      - name: Publish release v2.0.4 (phone app)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.3
-          name: Zaghlol Remote for Phone v2.0.3
+          tag_name: v2.0.4
+          name: Zaghlol Remote for Phone v2.0.4
           body: |
-            Zaghlol Remote for Phone v2.0.3 — fixes dead buttons after pairing, and restyles the whole app.
+            Zaghlol Remote for Phone v2.0.4 — still-dead session after v2.0.3: this version stops guessing and produces evidence.
 
-            What was wrong: pairing worked and the remote screen said "متصل", but NO button did anything on the TV. Cause: the remote session (port 6466) died silently right after the TV sent remote_start — and the app never noticed. The bridge only ever read the socket's Disconnected event through a dead local flag inside the connect attempt, so it kept reporting Ready forever while every key press failed silently into a dead socket. The "متصل" label was hardcoded text, not a live state.
+            What was wrong: v2.0.3 fixed the colors and surfaced send errors, but EVERY button still failed the same way ("تعذر إرسال الأمر — بيحاول يعيد الاتصال…") while the header still showed a green "متصل". The session dies right after connect (or is never really usable), sends fail, and the one-shot auto-reconnect doesn't recover it. Verified against the references before touching anything: the session uses the exact same stored pairing certificate as pairing (no regeneration), the feature bitmask 615 is the androidtvremote2 reference DEFAULT (enable_ime=True), the proto field numbers match the reference exactly, and the handshake/key/text/app messages match byte for byte — so none of those is the cause.
 
-            What changed (session): the bridge now listens to the remote client for the WHOLE life of the session. It watches the TV's ~5-second ping heartbeat (15s of silence = dead session) and the socket has a 20s read timeout, so a dead session is detected in seconds. A lost session shows "غير متصل" with one automatic reconnect and a manual "إعادة الاتصال" button on the remote screen — never a stale "متصل". A failed key/text/app send now says so in Arabic and kicks off a reconnect instead of silently doing nothing. The connect itself retries once if the session comes up and dies immediately. Handshake, key messages, text (IME batch edit) and app deep links are unchanged — they already matched the androidtvremote2 reference byte for byte.
-
-            What changed (look): full restyle — dark slate-navy theme like Zaghlol Player, white chevrons on dark D-pad discs with a subtle border, one restrained teal accent for the OK button and primary actions only. No more bright red buttons with blue triangles.
+            What changed (this version):
+            - NEW: on-device diagnostics log ("سجل التشخيص" on the discovery screen). It records the full session timeline with timestamps — discovery, pairing, TLS handshake, every message sent/received, pings sent/answered, send failures with the exception, read-loop exits, watchdog triggers, reconnect attempts and results — kept in memory (last 200 events) and in a file, with a share button (plain text) so the log can be sent for diagnosis. The next test will show exactly where the session dies.
+            - The read loop no longer dies on ONE bad message: a parse/handle failure is logged and the loop carries on (like the reference). The TV's remote_error is now recorded IN FULL instead of throwing its content away.
+            - The client now also pings the TV every 8s while the session is up: the protocol is symmetric, so a ping response is PROOF the session is alive — the watchdog can no longer kill a healthy-but-quiet session just because this TV's service doesn't ping on its own.
+            - Replies (configure / set_active / ping) go out on the IO scope, not the read-loop thread, so a blocked write can never stall the loop and leave the TV's pings unanswered.
+            - Reconnect is now up to 3 attempts with backoff (was one-shot), the Ready-wait exits immediately when the client reports a disconnect (was burning the full 8s), and "reached Ready then died" (retry remote) is kept apart from "never reached Ready" (go to pairing).
+            - A failed send now flips the header to "غير متصل" synchronously (was async through a mutex held across the reconnect, so green + error could coexist for seconds).
+            - A discarded bridge now cancels its coroutine scope: before, a replaced bridge could keep an in-flight connect running and open a SECOND live session to the same TV from the same certificate.
+            - IME counters now follow the reference exactly (batch_edit counters only adopted when not already known from key_inject).
 
             Same normal flow: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the 6-digit pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC. Pairing is saved per TV; each family member installs the same APK and pairs once.
 
-            Try now: open the app, tap SHARP Android TV — the remote screen should show a green "متصل" — press a D-pad key and the TV should respond.
+            Try now: open the app, tap SHARP Android TV, press a D-pad key. If a button still fails, open "سجل التشخيص" from the discovery screen and share the log — it shows the exact death point.
 
-            Not tested on a real TV/phone here — the first live run on the Sharp is the real test.
+            Not tested on a real TV/phone here — the first live run on the Sharp is the real test, and the diagnostics log is the tool that will finally show where the session dies.
           files: |
             phone/build/outputs/apk/debug/phone-debug.apk
           fail_on_unmatched_files: true

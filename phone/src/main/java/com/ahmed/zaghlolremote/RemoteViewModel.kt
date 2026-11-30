@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ahmed.zaghlolremote.atv.AtvCertificateStore
 import com.ahmed.zaghlolremote.atv.PhoneBridge
 import com.ahmed.zaghlolremote.atv.PhoneBridgeState
+import com.ahmed.zaghlolremote.diag.DiagLog
 import com.ahmed.zaghlolremote.discovery.DiscoveredTv
 import com.ahmed.zaghlolremote.discovery.TvDiscovery
 import com.ahmed.zaghlolremote.store.CustomApp
@@ -30,6 +31,9 @@ sealed class Screen {
     object Discovery : Screen()
     data class Pairing(val tv: TvTarget) : Screen()
     data class Remote(val tv: TvTarget) : Screen()
+    /** On-device diagnostics log — what the session actually did, so the
+     *  next failure can be diagnosed from evidence instead of guesses. */
+    object Diagnostics : Screen()
 }
 
 data class AppShortcut(val label: String, val packageName: String, val custom: Boolean)
@@ -102,6 +106,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
+    /** The diagnostics log (newest lines appended at the end). */
+    val diagLines: StateFlow<List<String>> = DiagLog.lines
+
     private val _customApps = MutableStateFlow<List<CustomApp>>(emptyList())
     val customApps: StateFlow<List<CustomApp>> = _customApps.asStateFlow()
 
@@ -141,6 +148,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _pairingError.value = null
         _pairingAwaitingPin.value = false
         if (!auto) _statusMessage.value = null
+        DiagLog.log("واجهة", "اتصال بالشاشة ${tv.name} (${tv.host}) — ${if (auto) "تلقائي عند الفتح" else "دوسة المستخدم"}")
         // Navigate NOW, synchronously on tap — never leave the user on the
         // discovery screen while a connection/pairing is in progress. The
         // pairing screen shows the live status and the PIN field; the state
@@ -239,29 +247,61 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      *  bridge retries the remote session, and falls back to pairing if
      *  the TV forgot our certificate. */
     fun reconnect() {
+        DiagLog.log("واجهة", "المستخدم داس إعادة الاتصال")
         _statusMessage.value = null
         bridge?.reconnect()
     }
 
     fun sendKey(keyName: String) {
         val (ok, message) = bridge?.sendKey(keyName) ?: (false to "الريموت مش متصل")
-        if (!ok) _statusMessage.value = message
+        if (!ok) {
+            // Flip the header NOW, synchronously — don't wait for the
+            // bridge state flow. v2.0.3 could show a green "متصل" next
+            // to a send error for seconds while the session-lost report
+            // queued behind a mutex held by the reconnect attempt.
+            _connected.value = false
+            _statusMessage.value = message
+        }
     }
 
     /** Returns true when the text was handed to the TV. */
     fun sendText(text: String): Boolean {
         val (ok, message) = bridge?.sendText(text) ?: (false to "الريموت مش متصل")
-        if (!ok) _statusMessage.value = message
+        if (!ok) {
+            _connected.value = false
+            _statusMessage.value = message
+        }
         return ok
     }
 
     fun launchApp(packageName: String) {
         val (ok, message) = bridge?.launchApp(packageName) ?: (false to "الريموت مش متصل")
-        if (!ok) _statusMessage.value = message
+        if (!ok) {
+            _connected.value = false
+            _statusMessage.value = message
+        }
+    }
+
+    /** Open the diagnostics log screen (from Discovery). */
+    fun openDiagnostics() {
+        _screen.value = Screen.Diagnostics
+    }
+
+    /** Back from the diagnostics log to Discovery. */
+    fun closeDiagnostics() {
+        _screen.value = Screen.Discovery
+    }
+
+    /** Full diagnostics log as plain text, for sharing. */
+    fun shareDiagText(): String = DiagLog.shareText()
+
+    fun clearDiag() {
+        DiagLog.clear()
     }
 
     /** Back to discovery (keeps the pairing for next time). */
     fun disconnect() {
+        DiagLog.log("واجهة", "المستخدم داس قطع الاتصال")
         stateJob?.cancel()
         bridge?.close()
         bridge = null
@@ -277,6 +317,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Forget this TV completely: drop its pairing certificate + list entry. */
     fun forgetTv(tv: TvTarget) {
+        DiagLog.log("واجهة", "المستخدم داس نسيان الشاشة ${tv.name}")
         AtvCertificateStore.clear(appContext, tv.certKey)
         pairedStore.remove(tv.certKey)
         _pairedTvs.value = pairedStore.load()

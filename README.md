@@ -2,7 +2,7 @@
 
 Two ways to use it — pick the one that feels normal to you:
 
-## 1. Phone app (v2.0.3, recommended)
+## 1. Phone app (v2.0.4, recommended)
 
 The normal remote-app flow, like the Google TV app:
 
@@ -66,6 +66,20 @@ messages). The Kotlin port in this repo follows the same message flow.
 
 ## Versions
 
+- **v2.0.4** — phone app: the session still died right after connect in
+  v2.0.3 (every button failing while the header showed green "متصل"), so
+  this version stops guessing and produces evidence. NEW: on-device
+  diagnostics log ("سجل التشخيص" on the discovery screen) — the full
+  session timeline with timestamps, shareable as plain text, so the next
+  test shows exactly where the session dies. Also: the read loop no longer
+  dies on one bad message; the TV's remote_error is recorded in full; the
+  client pings the TV every 8s (a ping response is proof the session is
+  alive); replies go out on the IO scope so a blocked write can't stall
+  the loop; reconnect is up to 3 attempts with backoff (was one-shot) and
+  the Ready-wait exits immediately on disconnect; a failed send flips the
+  header to "غير متصل" synchronously; a discarded bridge now cancels its
+  coroutine scope (it could previously open a second live session to the
+  same TV); IME counters follow the reference exactly.
 - **v2.0.3** — phone app: fixes dead buttons after pairing — the remote
   session used to die silently while the screen kept showing a stale
   "متصل" (the bridge never heard the socket die). Now the session is

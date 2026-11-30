@@ -1,8 +1,10 @@
 package com.ahmed.zaghlolremote.atv
 
 import android.content.Context
+import com.ahmed.zaghlolremote.diag.DiagLog
 import com.ahmed.zaghlolremote.tv.proto.RemoteDirection
 import com.ahmed.zaghlolremote.tv.proto.RemoteKeyCode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,7 +93,8 @@ class PhoneBridge(
         )
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val bridgeJob = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + bridgeJob)
     private val mutex = Mutex()
 
     private val _state = MutableStateFlow<PhoneBridgeState>(PhoneBridgeState.Connecting)
@@ -110,9 +113,10 @@ class PhoneBridge(
      *  another remote attempt, not a whole new pairing code. */
     private var pairingCompleted = false
 
-    /** One automatic reconnect per lost session; after that the user
-     *  retries manually so we never loop forever on a TV that keeps
-     *  dropping the session. Reset on every successful Ready. */
+    /** One automatic reconnect sequence per lost session (up to 3 remote
+     *  attempts with backoff inside it); after that the user retries
+     *  manually so we never loop forever on a TV that keeps dropping the
+     *  session. Reset on every successful Ready. */
     private var autoReconnectDone = false
 
     private fun getIdentity(): ClientIdentity {
@@ -133,6 +137,7 @@ class PhoneBridge(
      *  remote session, so trying first only burns ~8 seconds staring at the
      *  discovery screen while nothing visible happens. */
     fun ensureConnected(skipRemoteAttempt: Boolean = false) {
+        DiagLog.log("جلسة", "ensureConnected للشاشة $host (تخطي محاولة الريموت=$skipRemoteAttempt)")
         scope.launch {
             mutex.withLock {
                 when (_state.value) {
@@ -154,6 +159,7 @@ class PhoneBridge(
 
     /** Manual reconnect from the remote screen ("إعادة الاتصال"). */
     fun reconnect() {
+        DiagLog.log("جلسة", "إعادة اتصال يدوية للشاشة $host")
         scope.launch {
             mutex.withLock {
                 watchdogJob?.cancel()
@@ -170,16 +176,30 @@ class PhoneBridge(
         }
     }
 
-    /** Try the remote session; returns true once the TV reports remote_start.
-     *  Retries once if the session came up and died immediately — the TV
-     *  sometimes drops the first session right after remote_start. */
+    /**
+     * Try the remote session up to 3 times with backoff. Returns true once
+     * the TV reports remote_start.
+     *
+     * Two cases, kept apart on purpose:
+     *  - The session NEVER reaches Ready: the TV rejected the certificate
+     *    (or is unreachable) — retrying remote is pointless, go to pairing.
+     *  - The session reaches Ready and THEN dies: the certificate is fine
+     *    (pairing already proved it), the session lifecycle is the problem
+     *    — retry remote, never force a new pairing code on the user.
+     */
     private suspend fun tryRemoteConnect(): Boolean {
-        repeat(2) { attempt ->
+        reachedReadyOnce = false
+        repeat(3) { attempt ->
+            DiagLog.log("اتصال", "محاولة الريموت ${attempt + 1}/3 للشاشة $host")
             if (tryRemoteConnectOnce()) return true
-            if (!reachedReadyOnce) return false
+            if (!reachedReadyOnce) {
+                DiagLog.log("اتصال", "الشاشة رفضت الجلسة قبل التشغيل — يلزم اقتران")
+                return false
+            }
             reachedReadyOnce = false
-            delay(500)
+            delay(1000L * (attempt + 1))
         }
+        DiagLog.log("اتصال", "3 محاولات ريموت فشلت للشاشة $host")
         return false
     }
 
@@ -192,15 +212,23 @@ class PhoneBridge(
         return try {
             remote?.close()
             val client = AtvRemoteClient(host, getIdentity(), scope, remotePort)
-            var ready = false
+            // Atomic: written by the client's read-loop thread, read by the
+            // wait loop below — a plain local var would not be safely
+            // visible across those threads.
+            val ready = java.util.concurrent.atomic.AtomicBoolean(false)
+            val failed = java.util.concurrent.atomic.AtomicBoolean(false)
             client.onStateChanged = { s ->
                 when (s) {
                     is AtvRemoteState.Ready -> {
-                        ready = true
+                        ready.set(true)
                         reachedReadyOnce = true
                     }
                     is AtvRemoteState.Disconnected -> {
-                        ready = false
+                        ready.set(false)
+                        // The session died during the connect window — stop
+                        // waiting NOW instead of burning the full 8 seconds
+                        // staring at a dead socket.
+                        failed.set(true)
                         // A disconnect AFTER the session was up is a lost
                         // session — but only if this is still the live
                         // client (a replaced/closed client must not fire).
@@ -216,7 +244,10 @@ class PhoneBridge(
             remote = client
             client.connect()
             val ok = withTimeoutOrNull(READY_TIMEOUT_MS) {
-                while (!ready) {
+                while (!ready.get()) {
+                    // The client already told us it died — don't wait out
+                    // the whole timeout on a dead socket.
+                    if (failed.get()) return@withTimeoutOrNull false
                     delay(200)
                     if (_state.value is PhoneBridgeState.Error) return@withTimeoutOrNull false
                 }
@@ -225,9 +256,15 @@ class PhoneBridge(
             if (ok) {
                 autoReconnectDone = false
                 startWatchdog(client)
+                DiagLog.log("جلسة", "الجلسة جاهزة (remote_start) للشاشة $host")
+            } else {
+                DiagLog.log("جلسة", "محاولة الريموت فشلت للشاشة $host (جاهزة=${ready.get()} فشلت=${failed.get()})")
             }
             ok
-        } catch (_: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DiagLog.log("جلسة", "استثناء أثناء محاولة الريموت: ${e.javaClass.simpleName}: ${e.message}")
             false
         }
     }
@@ -246,6 +283,10 @@ class PhoneBridge(
                 if (_state.value is PhoneBridgeState.Ready) {
                     val silentMs = System.currentTimeMillis() - client.lastRxMillis()
                     if (silentMs > SILENCE_LIMIT_MS) {
+                        DiagLog.log(
+                            "جلسة",
+                            "المراقبة: مفيش أي رسالة من الشاشة من ${silentMs}ms (آخر رد ping: ${if (client.lastPingResponseMillis() > 0) "${System.currentTimeMillis() - client.lastPingResponseMillis()}ms فاتت" else "مفيش رد ping أصلاً"}) — بعتبر الجلسة ميتة"
+                        )
                         onRemoteSessionLost(client, "لا يوجد رد من الشاشة")
                         break
                     }
@@ -254,21 +295,47 @@ class PhoneBridge(
         }
     }
 
-    /** The live session died. One automatic reconnect, then stop and let
-     *  the user retry manually — never loop forever. */
+    /**
+     * The live session died.
+     *
+     * v2.0.4 — this used to hold the mutex across the WHOLE reconnect
+     * attempt (up to ~16s), so the "غير متصل" header flip and every later
+     * send-failure report queued behind it: the screen could show a green
+     * "متصل" together with a send error for seconds. Now the state flip
+     * happens under a short lock and returns immediately; the reconnect
+     * runs afterwards as a separate step that re-takes the lock.
+     *
+     * The automatic reconnect is also no longer one-shot: up to 3 remote
+     * attempts with backoff (tryRemoteConnect), because the TV sometimes
+     * drops the first session right after remote_start and the very next
+     * attempt is the one that sticks.
+     */
     private fun onRemoteSessionLost(client: AtvRemoteClient, reason: String) {
         scope.launch {
+            var doReconnect = false
             mutex.withLock {
                 if (client !== remote) return@withLock
                 if (_state.value !is PhoneBridgeState.Ready) return@withLock
                 _state.value = PhoneBridgeState.SessionLost(reason)
+                DiagLog.log("جلسة", "الجلسة انقطعت: $reason")
                 if (!autoReconnectDone) {
                     autoReconnectDone = true
-                    _state.value = PhoneBridgeState.Connecting
-                    if (tryRemoteConnect()) {
-                        _state.value = PhoneBridgeState.Ready
-                    } else {
-                        _state.value = PhoneBridgeState.SessionLost("انقطع الاتصال بالشاشة")
+                    doReconnect = true
+                }
+            }
+            // Lock released — the header already shows "غير متصل".
+            if (doReconnect) {
+                delay(1000)
+                scope.launch {
+                    mutex.withLock {
+                        if (_state.value !is PhoneBridgeState.SessionLost) return@withLock
+                        _state.value = PhoneBridgeState.Connecting
+                        DiagLog.log("جلسة", "إعادة اتصال تلقائية بعد الانقطاع")
+                        if (tryRemoteConnect()) {
+                            _state.value = PhoneBridgeState.Ready
+                        } else {
+                            _state.value = PhoneBridgeState.SessionLost("انقطع الاتصال بالشاشة")
+                        }
                     }
                 }
             }
@@ -279,6 +346,7 @@ class PhoneBridge(
     private suspend fun startPairing() {
         _state.value = PhoneBridgeState.NeedsPairing
         _pairingError.value = null
+        DiagLog.log("اقتران", "بدء الاقتران مع $host:$pairingPort — شهادة ${AtvCertificateStore.fingerprint(getIdentity().certificate)}")
         try {
             pairing?.close()
             val p = AtvPairingClient(host, getIdentity(), pairingPort)
@@ -286,16 +354,22 @@ class PhoneBridge(
             p.connect()
             when (val r = p.startPairingUntilPinShown()) {
                 is AtvPairingClient.Result.AwaitingPin -> {
+                    DiagLog.log("اقتران", "الكود ظهر على الشاشة — مستني المستخدم يكتبه")
                     _state.value = PhoneBridgeState.PairingAwaitingPin
                 }
                 is AtvPairingClient.Result.Error -> {
+                    DiagLog.log("اقتران", "فشل الاقتران: ${r.message}")
                     _state.value = PhoneBridgeState.Error(r.message)
                 }
                 else -> {
+                    DiagLog.log("اقتران", "فشل الاقتران (نتيجة غير متوقعة)")
                     _state.value = PhoneBridgeState.Error("فشل الاقتران")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            DiagLog.log("اقتران", "استثناء أثناء الاقتران: ${e.javaClass.simpleName}: ${e.message}")
             _state.value = PhoneBridgeState.Error(e.message ?: "تعذر الوصول لخدمة الريموت")
         }
     }
@@ -315,16 +389,19 @@ class PhoneBridge(
                         _pairingError.value = null
                         p.close()
                         pairing = null
+                        DiagLog.log("اقتران", "الكود صح — تم الاقتران مع $host، بتصل بالريموت")
                         _state.value = PhoneBridgeState.Connecting
                         if (tryRemoteConnect()) {
                             _state.value = PhoneBridgeState.Ready
                             onResult(true, "تم الاقتران ✓ الريموت جاهز")
                         } else {
+                            DiagLog.log("اقتران", "تم الاقتران بس الاتصال بالريموت فشل")
                             _state.value = PhoneBridgeState.Error("تم الاقتران بس الاتصال فشل — حاول تاني")
                             onResult(false, "تم الاقتران بس الاتصال فشل")
                         }
                     }
                     is AtvPairingClient.Result.Error -> {
+                        DiagLog.log("اقتران", "الكود مرفوض: ${r.message}")
                         _pairingError.value = r.message
                         onResult(false, r.message)
                     }
@@ -393,10 +470,12 @@ class PhoneBridge(
                 // The write failed — the session is dead. Kick off the
                 // reconnect in the background and say so, instead of
                 // silently doing nothing.
+                DiagLog.log("أمر", "فشل إرسال مفتاح $keyName — الجلسة ميتة")
                 onRemoteSessionLost(client, "تعذر إرسال الأمر للشاشة")
                 false to "تعذر إرسال الأمر — بيحاول يعيد الاتصال…"
             }
         } catch (e: Exception) {
+            DiagLog.log("أمر", "استثناء أثناء إرسال مفتاح $keyName: ${e.javaClass.simpleName}: ${e.message}")
             false to (e.message ?: "خطأ أثناء الإرسال")
         }
     }
@@ -409,10 +488,12 @@ class PhoneBridge(
             if (client.sendText(text)) {
                 true to ""
             } else {
+                DiagLog.log("أمر", "فشل إرسال نص — الجلسة ميتة")
                 onRemoteSessionLost(client, "تعذر إرسال النص للشاشة")
                 false to "تعذر إرسال النص — بيحاول يعيد الاتصال…"
             }
         } catch (e: Exception) {
+            DiagLog.log("أمر", "استثناء أثناء إرسال نص: ${e.javaClass.simpleName}: ${e.message}")
             false to (e.message ?: "خطأ أثناء الإرسال")
         }
     }
@@ -425,10 +506,12 @@ class PhoneBridge(
             if (client.launchApp(packageName)) {
                 true to ""
             } else {
+                DiagLog.log("أمر", "فشل تشغيل التطبيق $packageName — الجلسة ميتة")
                 onRemoteSessionLost(client, "تعذر تشغيل التطبيق")
                 false to "تعذر تشغيل التطبيق — بيحاول يعيد الاتصال…"
             }
         } catch (e: Exception) {
+            DiagLog.log("أمر", "استثناء أثناء تشغيل $packageName: ${e.javaClass.simpleName}: ${e.message}")
             false to (e.message ?: "خطأ أثناء الإرسال")
         }
     }
@@ -437,5 +520,13 @@ class PhoneBridge(
         watchdogJob?.cancel()
         remote?.close()
         pairing?.close()
+        // Cancel the whole bridge scope: a discarded bridge must never
+        // (re)connect again. Before v2.0.4 close() left the scope alive,
+        // so a replaced bridge (app-start auto-connect vs. the user
+        // tapping the TV) could keep an in-flight connect running and
+        // open a SECOND live session to the same TV from the same
+        // certificate — a real candidate for the TV dropping sessions.
+        DiagLog.log("جلسة", "قفلت الجسر (bridge) للشاشة $host")
+        bridgeJob.cancel()
     }
 }

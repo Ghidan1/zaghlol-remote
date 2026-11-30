@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import com.ahmed.zaghlolremote.diag.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +74,7 @@ class TvDiscovery(context: Context) {
         found.clear()
         _tvs.value = emptyList()
         _scanning.value = true
+        DiagLog.log("اكتشاف", "بدأ البحث عن الشاشات في الواي فاي (_androidtvremote2._tcp)")
         try {
             val lock = wifiManager.createMulticastLock("ZaghlolRemoteDiscovery")
             lock.setReferenceCounted(true)
@@ -132,6 +134,7 @@ class TvDiscovery(context: Context) {
                             if (existing != null && existing.version == 2 && version == 1) return
                             if (existing != null) found.remove("${existing.host}:${existing.version}")
                             found[key] = DiscoveredTv(name, hostAddress, port, version)
+                            DiagLog.log("اكتشاف", "لقيت شاشة: $name — $hostAddress:$port (v$version)")
                             scope.launch { _tvs.value = found.values.sortedBy { it.name } }
                         }
                     })
