@@ -37,10 +37,31 @@ data class ClientIdentity(val privateKey: PrivateKey, val certificate: X509Certi
  */
 object AtvCertificateStore {
 
-    init {
-        if (Security.getProvider("BC") == null) {
-            Security.addProvider(BouncyCastleProvider())
+    /**
+     * Make sure the full Bouncy Castle provider is available.
+     *
+     * Stock Android already registers a provider named "BC", but it is a
+     * stripped-down platform build that does NOT implement SHA256withRSA
+     * signing — so the old check `getProvider("BC") == null` never fired
+     * and cert generation crashed with "no such algorithm: SHA256WITHRSA
+     * for provider BC" (seen on Ahmed's OPPO Find X5, which blocked
+     * pairing entirely). insertProviderAt replaces a same-named provider,
+     * so this swaps the platform stub for the real Bouncy Castle from
+     * bcprov. Failures are swallowed: generate() tries the platform
+     * default provider first and works without BC at all.
+     */
+    fun ensureProvider() {
+        try {
+            val current = Security.getProvider("BC")
+            if (current is BouncyCastleProvider) return
+            Security.insertProviderAt(BouncyCastleProvider(), 1)
+        } catch (_: Exception) {
+            // Best effort only — generate() falls back to the default provider.
         }
+    }
+
+    init {
+        ensureProvider()
     }
 
     private const val PREFS = "zaghlol_remote_atv_certs"
@@ -68,7 +89,13 @@ object AtvCertificateStore {
             }
         }
 
-        val identity = generate()
+        val identity = try {
+            generate()
+        } catch (e: Exception) {
+            // Short Arabic message for the UI — never leak the raw
+            // exception text (e.g. "no such algorithm: SHA256WITHRSA").
+            throw IllegalStateException("تعذر إنشاء شهادة الاقتران على هذا الهاتف", e)
+        }
         p.edit()
             .putString("cert_$host", android.util.Base64.encodeToString(identity.certificate.encoded, android.util.Base64.NO_WRAP))
             .putString("key_$host", android.util.Base64.encodeToString(identity.privateKey.encoded, android.util.Base64.NO_WRAP))
@@ -103,9 +130,24 @@ object AtvCertificateStore {
             GeneralNames(GeneralName(GeneralName.dNSName, CLIENT_NAME))
         )
 
-        val signer = JcaContentSignerBuilder("SHA256withRSA").setProvider("BC").build(keyPair.private)
+        val signer = try {
+            // Platform default first: Conscrypt ("AndroidOpenSSL") on stock
+            // Android implements SHA256withRSA, so no "BC" provider is
+            // needed at all. (The old code forced .setProvider("BC"),
+            // which on stock Android resolves to the platform's stripped
+            // BC stub that lacks this algorithm — that was the crash.)
+            JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+        } catch (_: Exception) {
+            ensureProvider()
+            JcaContentSignerBuilder("SHA256withRSA").setProvider("BC").build(keyPair.private)
+        }
         val holder = certBuilder.build(signer)
-        val cert = JcaX509CertificateConverter().setProvider("BC").getCertificate(holder)
+        val cert = try {
+            JcaX509CertificateConverter().getCertificate(holder)
+        } catch (_: Exception) {
+            ensureProvider()
+            JcaX509CertificateConverter().setProvider("BC").getCertificate(holder)
+        }
 
         return ClientIdentity(keyPair.private, cert)
     }

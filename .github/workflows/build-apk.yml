@@ -56,29 +56,21 @@ jobs:
           path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error
 
-      - name: Publish release v2.0.0 (phone app)
+      - name: Publish release v2.0.1 (phone app)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: Zaghlol Remote for Phone v2.0.0
+          tag_name: v2.0.1
+          name: Zaghlol Remote for Phone v2.0.1
           body: |
-            Zaghlol Remote for Phone v2.0.0 — the normal remote-app flow: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC.
+            Zaghlol Remote for Phone v2.0.1 — fixes the pairing-blocking crash from v2.0.0.
 
-            How it works:
-            - Discovers TVs on the home Wi-Fi via mDNS/NSD (`_androidtvremote2._tcp`, with `_androidtvremote._tcp` for older TVs). Manual IP entry is available if discovery finds nothing.
-            - Pairs with the TV using the OFFICIAL Android TV Remote Service v2 protocol (Polo pairing on port 6467, remote session on 6466) — the same one the Google TV app uses. The 6-digit code appears on the TV screen; type it once in the phone app and pairing is saved.
-            - Remote (Arabic RTL, dark): D-pad + OK, Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from the phone keyboard, and an app launcher.
-            - App launcher is a curated list (YouTube, Netflix, Prime Video, Disney+, Shahid, Zaghlol Player) launched via `android-app://<package>` deep links, plus add-by-package-name for any other app. Note: the official protocol has no "list installed apps" call, so the phone app cannot show the TV's real app list — the TV bridge app (v1.1.0, still released) can, because it reads the TV's PackageManager directly.
-            - Pairing is saved per TV (client certificate persisted), so the app reconnects automatically on open. Supports more than one paired TV; "forget TV" re-pairs from scratch.
-            - Each family member installs the same APK on their own phone and pairs once.
+            What was wrong: on stock Android phones (OPPO Find X5 and others) the app showed "cannot create signer: no such algorithm: SHA256WITHRSA for provider BC" and pairing never started, even though discovery found the TV. Cause: Android ships its own stripped-down provider named "BC" that does not implement SHA256withRSA signing, so the pairing certificate could never be created. The fix signs with the platform default provider first (Conscrypt, which supports it on every stock Android phone), registers the full Bouncy Castle provider at startup as a fallback, and never hard-depends on the "BC" provider name. Certificate failures now show a short Arabic message instead of a raw exception.
 
-            One-time setup (Sharp 4T-C55DL6EX, Android 10):
-            1. Install the APK on your phone (allow install from unknown sources for the installing app).
-            2. Open it on the same Wi-Fi as the TV — your TV appears in the list.
-            3. Tap the TV, type the 6-digit code shown on the TV screen.
-            4. Done — the remote works from then on.
+            Same normal flow as v2.0.0: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the 6-digit pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC. Pairing is saved per TV; each family member installs the same APK and pairs once.
 
-            Not tested on a real TV yet — the first live run on the Sharp is the real test. If the TV does not advertise the discovery service, use manual IP entry. If the pairing handshake differs on Android 10, the app shows the error on screen.
+            Try now: open the app, tap SHARP Android TV, type the code shown on the TV.
+
+            Not tested on a real TV/phone here — the first live run on the Sharp is the real test.
           files: |
             phone/build/outputs/apk/debug/phone-debug.apk
           fail_on_unmatched_files: true
