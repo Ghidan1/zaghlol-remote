@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ريموت زغلول</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #0B0E1A; color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+  body { max-width: 480px; margin: 0 auto; padding: 14px 14px 40px; }
+  h1 { font-size: 22px; margin: 6px 0 2px; text-align: center; }
+  .sub { text-align: center; color: #9aa0b5; font-size: 13px; margin-bottom: 14px; }
+  .status { display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 14px; margin-bottom: 16px; color: #c8cddd; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #888; display: inline-block; }
+  .dot.on { background: #22c55e; } .dot.off { background: #ef4444; }
+  .card { background: #151A2E; border: 1px solid #232947; border-radius: 16px;
+    padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; color: #c8cddd; }
+  button { font-family: inherit; border: none; cursor: pointer; color: #fff;
+    background: #232947; border-radius: 14px; touch-action: none; user-select: none; }
+  button:active, button.pressed { background: #E50914; transform: scale(0.96); }
+  .dpad { display: grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 64px);
+    gap: 8px; justify-content: center; }
+  .dpad button { font-size: 22px; }
+  .dpad .ok { background: #E50914; font-size: 18px; font-weight: bold; border-radius: 50%; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; padding: 14px 4px; font-size: 15px; }
+  .vol { display: flex; gap: 8px; }
+  .vol button { flex: 1; padding: 16px 4px; font-size: 20px; }
+  .power { background: #7f1d1d; }
+  .textrow { display: flex; gap: 8px; }
+  .textrow input { flex: 1; padding: 13px 12px; font-size: 16px; border-radius: 12px;
+    border: 1px solid #232947; background: #0B0E1A; color: #fff; outline: none; min-width: 0; }
+  .textrow button { padding: 0 18px; background: #E50914; font-size: 15px; }
+  .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .apps button { padding: 13px 6px; font-size: 13px; line-height: 1.3;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { text-align: center; color: #9aa0b5; font-size: 12px; margin-top: 6px; }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: #232947; border: 1px solid #E50914; color: #fff; padding: 10px 18px;
+    border-radius: 999px; font-size: 14px; display: none; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <h1>📺 ريموت زغلول</h1>
+  <div class="sub">التحكم في شاشة شارب من أي موبايل على نفس الواي فاي</div>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">جارٍ الاتصال بالشاشة…</span></div>
+
+  <div class="card">
+    <div class="dpad">
+      <span></span>
+      <button data-key="DPAD_UP" data-hold>▲</button>
+      <span></span>
+      <button data-key="DPAD_LEFT" data-hold>◀</button>
+      <button data-key="DPAD_CENTER" class="ok">OK</button>
+      <button data-key="DPAD_RIGHT" data-hold>▶</button>
+      <span></span>
+      <button data-key="DPAD_DOWN" data-hold>▼</button>
+      <span></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button data-key="BACK">⬅ رجوع</button>
+      <button data-key="HOME">🏠 الرئيسية</button>
+      <button data-key="MENU">☰ القائمة</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="vol">
+      <button data-key="VOLUME_UP" data-hold>🔊 +</button>
+      <button data-key="VOLUME_DOWN" data-hold>🔉 −</button>
+      <button data-key="VOLUME_MUTE">🔇 كتم</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button data-key="POWER" class="power">⏻ تشغيل / إيقاف</button>
+      <button data-key="MEDIA_PLAY_PAUSE">⏯ تشغيل / إيقاف مؤقت</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>✍️ كتابة نص على الشاشة</h2>
+    <div class="textrow">
+      <input id="textInput" type="text" placeholder="اكتب هنا…" autocomplete="off">
+      <button id="sendText">إرسال</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button data-key="DEL">⌫ مسح حرف</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📱 التطبيقات على الشاشة</h2>
+    <div class="apps" id="apps"><div class="hint">جارٍ تحميل التطبيقات…</div></div>
+  </div>
+
+  <div class="hint">لازم الموبايل والشاشة يكونوا على نفس شبكة الواي فاي</div>
+  <div id="toast"></div>
+
+<script>
+  let toastTimer = null;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2000);
+  }
+
+  async function api(path, body) {
+    const r = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    });
+    return r.json();
+  }
+
+  async function sendKey(key) {
+    try {
+      const res = await api('/api/key', { key });
+      if (!res.ok) toast(res.error || 'تعذر تنفيذ الأمر');
+    } catch (e) {
+      toast('تعذر الوصول للتلفزيون — تأكد من الواي فاي');
+    }
+  }
+
+  // Press-and-hold repeat for D-pad and volume buttons
+  document.querySelectorAll('button[data-key]').forEach(btn => {
+    const key = btn.dataset.key;
+    const hold = btn.hasAttribute('data-hold');
+    let timer = null;
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      btn.classList.add('pressed');
+      sendKey(key);
+      if (hold) timer = setInterval(() => sendKey(key), 220);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
+      btn.addEventListener(ev, () => { btn.classList.remove('pressed'); stop(); }));
+  });
+
+  document.getElementById('sendText').addEventListener('click', async () => {
+    const input = document.getElementById('textInput');
+    const text = input.value;
+    if (!text) return;
+    try {
+      const res = await api('/api/text', { text });
+      if (res.ok) { input.value = ''; toast('تم إرسال النص'); }
+      else toast(res.error || 'تعذر إرسال النص');
+    } catch (e) {
+      toast('تعذر الوصول للتلفزيون — تأكد من الواي فاي');
+    }
+  });
+  document.getElementById('textInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.getElementById('sendText').click();
+  });
+
+  async function loadApps() {
+    try {
+      const r = await fetch('/api/apps');
+      const data = await r.json();
+      const box = document.getElementById('apps');
+      box.innerHTML = '';
+      (data.apps || []).forEach(app => {
+        const b = document.createElement('button');
+        b.textContent = app.label;
+        b.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/app', { package: app.package });
+            if (!res.ok) toast(res.error || 'تعذر تشغيل التطبيق');
+          } catch (e) {
+            toast('تعذر الوصول للتلفزيون');
+          }
+        });
+        box.appendChild(b);
+      });
+      if (!data.apps || !data.apps.length) box.innerHTML = '<div class="hint">لا توجد تطبيقات</div>';
+    } catch (e) {
+      document.getElementById('apps').innerHTML = '<div class="hint">تعذر تحميل التطبيقات</div>';
+    }
+  }
+
+  async function checkStatus() {
+    try {
+      const r = await fetch('/api/status');
+      const d = await r.json();
+      const dot = document.getElementById('dot');
+      const txt = document.getElementById('statusText');
+      if (d.adbConnected) {
+        dot.className = 'dot on';
+        txt.textContent = 'متصل بالشاشة ✓';
+      } else {
+        dot.className = 'dot off';
+        txt.textContent = d.adbStatus === 'AUTH_PENDING'
+          ? 'بانتظار الموافقة على إذن تصحيح USB على الشاشة'
+          : 'الشاشة غير متصلة — افتح تطبيق الريموت على الشاشة';
+      }
+    } catch (e) {
+      document.getElementById('dot').className = 'dot off';
+      document.getElementById('statusText').textContent = 'تعذر الوصول للتلفزيون — تأكد من الواي فاي';
+    }
+  }
+
+  loadApps();
+  checkStatus();
+  setInterval(checkStatus, 5000);
+</script>
+</body>
+</html>

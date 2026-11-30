@@ -1,0 +1,77 @@
+name: Build Zaghlol Remote TV APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools platforms;android-34 platforms;android-35 build-tools;34.0.0
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          ls -lh "$APK"
+          AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$AAPT" dump badging "$APK" | grep -E "^(package|application|launchable-activity)"
+          sha256sum "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zaghlol-remote-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Zaghlol Remote for Android TV v1.0.0
+          body: |
+            Zaghlol Remote for Android TV v1.0.0 — a remote control for your Android TV that the whole family can use from any phone browser, no app install needed on their phones.
+
+            How it works:
+            - A small companion app runs on the TV and serves the remote web UI over the home Wi-Fi (http://<TV-IP>:8080). The TV shows the address and a QR code — anyone scans it and gets the remote.
+            - The TV app executes commands through the TV's own ADB daemon over localhost (127.0.0.1:5555), the same technique LADB-style apps use, because a normal TV app cannot inject system-wide key events.
+            - Web remote (Arabic RTL, dark, big touch buttons): D-pad + OK, Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from the phone keyboard, and a launcher grid with the TV's real installed apps.
+
+            One-time setup (Sharp 4T-C55DL6EX, Android 10):
+            1. Settings → Device Preferences → About → tap "Build" 7 times to enable Developer options.
+            2. Developer options → enable "USB debugging".
+            3. From a PC on the same Wi-Fi: `adb connect <TV-IP>:5555` then `adb tcpip 5555` (or once over USB: `adb tcpip 5555`).
+            4. On the TV, accept "Allow USB debugging?" and tick "Always allow from this computer".
+            5. If the TV is fully powered off and on again, repeat step 3 once.
+            Note: Android 10 has no wireless-debugging pairing — the `adb tcpip 5555` step above is the whole setup.
+
+            The app auto-starts on boot (foreground service), so the remote stays available after a restart.
+
+            Sideload the APK on your Android TV (Downloader app, USB stick, or Send Files to TV).
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
