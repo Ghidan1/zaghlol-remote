@@ -36,7 +36,7 @@ jobs:
       - name: Verify APKs
         run: |
           AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt2"
-          for APK in app/build/outputs/apk/debug/app-debug.apk phone/build/outputs/apk/debug/app-debug.apk; do
+          for APK in app/build/outputs/apk/debug/app-debug.apk phone/build/outputs/apk/debug/phone-debug.apk; do
             ls -lh "$APK"
             "$AAPT" dump badging "$APK" | grep -E "^(package|application|launchable-activity)"
             sha256sum "$APK"
@@ -53,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zaghlol-remote-phone-debug-apk
-          path: phone/build/outputs/apk/debug/app-debug.apk
+          path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error
 
       - name: Publish release v2.0.0 (phone app)
@@ -80,5 +80,5 @@ jobs:
 
             Not tested on a real TV yet — the first live run on the Sharp is the real test. If the TV does not advertise the discovery service, use manual IP entry. If the pairing handshake differs on Android 10, the app shows the error on screen.
           files: |
-            phone/build/outputs/apk/debug/app-debug.apk
+            phone/build/outputs/apk/debug/phone-debug.apk
           fail_on_unmatched_files: true
