@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import javax.net.ssl.SSLSocket
 
 sealed class AtvRemoteState {
@@ -40,6 +41,13 @@ sealed class AtvRemoteState {
  * counters the TV reports for the currently focused text field
  * (remote_ime_key_inject / remote_ime_show_request / remote_ime_batch_edit).
  * Counters start at 0; the TV updates them when a text field gains focus.
+ *
+ * v2.0.3 — session liveness: the TV pings every ~5s while the session is
+ * alive, so this client tracks the last received message and fails loudly
+ * (Disconnected) on 20s of silence instead of hanging forever on a dead
+ * socket. Every send returns whether the bytes actually went out — a
+ * failed write is a lost session, never a silent no-op. The bridge owns
+ * the reconnect; this client only reports the truth about the socket.
  */
 class AtvRemoteClient(
     private val host: String,
@@ -51,13 +59,24 @@ class AtvRemoteClient(
     private val desiredFeatures = 1 or 2 or 4 or 32 or 64 or 512
     private var activeFeatures = desiredFeatures
 
-    private lateinit var socket: SSLSocket
-    private lateinit var input: InputStream
-    private lateinit var output: OutputStream
+    private var socket: SSLSocket? = null
+    private var input: InputStream? = null
+    private var output: OutputStream? = null
     private var readJob: Job? = null
 
     @Volatile private var imeCounter = 0
     @Volatile private var imeFieldCounter = 0
+
+    /** Last time ANY message arrived from the TV (ms since epoch). The TV
+     *  pings every ~5s while the session is alive, so a gap of 15s+ means
+     *  the session is dead even if the socket still looks open. */
+    @Volatile private var lastRxMillis = 0L
+    fun lastRxMillis(): Long = lastRxMillis
+
+    /** Last error the TV itself reported (remote_error), if any — kept for
+     *  diagnostics, it does not by itself kill the session. */
+    @Volatile private var lastRemoteError: String? = null
+    fun lastRemoteError(): String? = lastRemoteError
 
     var onStateChanged: ((AtvRemoteState) -> Unit)? = null
 
@@ -71,9 +90,14 @@ class AtvRemoteClient(
                 val s = sslContext.socketFactory.createSocket() as SSLSocket
                 s.connect(InetSocketAddress(host, port), 5000)
                 s.startHandshake()
+                // The TV pings every ~5s while the session is alive. A read
+                // that stays silent for 20s means the session is dead —
+                // fail loudly instead of hanging forever on a dead socket.
+                s.soTimeout = 20000
                 socket = s
                 input = s.inputStream
                 output = s.outputStream
+                lastRxMillis = System.currentTimeMillis()
             }
             readJob = scope.launch(Dispatchers.IO) { readLoop() }
         } catch (e: Exception) {
@@ -83,12 +107,18 @@ class AtvRemoteClient(
 
     private fun readLoop() {
         try {
+            val stream = input ?: return
             while (true) {
-                val bytes = Varint.readMessage(input) ?: break
+                val bytes = Varint.readMessage(stream) ?: break
+                lastRxMillis = System.currentTimeMillis()
                 val msg = RemoteMessage.parseFrom(bytes)
                 handle(msg)
             }
             setState(AtvRemoteState.Disconnected("connection closed"))
+        } catch (e: SocketTimeoutException) {
+            // No message from the TV for 20s (it pings every ~5s) — the
+            // session is dead.
+            setState(AtvRemoteState.Disconnected("لا يوجد رد من الشاشة"))
         } catch (e: Exception) {
             setState(AtvRemoteState.Disconnected(e.message ?: "read error"))
         }
@@ -108,7 +138,7 @@ class AtvRemoteClient(
                                     .setUnknown1(1)
                                     .setUnknown2("1")
                                     .setPackageName("zaghlolremote")
-                                    .setAppVersion("2.0.2")
+                                    .setAppVersion("2.0.3")
                                     .build()
                             )
                             .build()
@@ -157,6 +187,13 @@ class AtvRemoteClient(
                 imeFieldCounter = msg.remoteImeBatchEdit.fieldCounter
             }
 
+            msg.hasRemoteError() -> {
+                // The TV rejected something — record it for diagnostics.
+                // The reference only logs it; the session stays up unless
+                // the TV itself closes it.
+                lastRemoteError = "remote_error from TV"
+            }
+
             else -> {
                 // ignore voice/volume-info/app-link messages we don't act on
             }
@@ -164,7 +201,7 @@ class AtvRemoteClient(
     }
 
     /** direction defaults to SHORT (a normal tap); use START_LONG/END_LONG for a held press. */
-    fun sendKey(keyCode: RemoteKeyCode, direction: RemoteDirection = RemoteDirection.SHORT) {
+    fun sendKey(keyCode: RemoteKeyCode, direction: RemoteDirection = RemoteDirection.SHORT): Boolean {
         val msg = RemoteMessage.newBuilder()
             .setRemoteKeyInject(
                 RemoteKeyInject.newBuilder()
@@ -173,11 +210,11 @@ class AtvRemoteClient(
                     .build()
             )
             .build()
-        send(msg)
+        return send(msg)
     }
 
     /** Send text to the focused text field on the TV (IME batch edit, like the official app). */
-    fun sendText(text: String) {
+    fun sendText(text: String): Boolean {
         val imeObject = RemoteImeObject.newBuilder()
             .setStart(text.length)
             .setEnd(text.length)
@@ -195,11 +232,11 @@ class AtvRemoteClient(
         val msg = RemoteMessage.newBuilder()
             .setRemoteImeBatchEdit(batchEdit)
             .build()
-        send(msg)
+        return send(msg)
     }
 
     /** Launch an app on the TV via its deep link (android-app://<package>). */
-    fun launchApp(packageName: String) {
+    fun launchApp(packageName: String): Boolean {
         val msg = RemoteMessage.newBuilder()
             .setRemoteAppLinkLaunchRequest(
                 RemoteAppLinkLaunchRequest.newBuilder()
@@ -207,24 +244,38 @@ class AtvRemoteClient(
                     .build()
             )
             .build()
-        send(msg)
+        return send(msg)
     }
 
-    private fun send(msg: RemoteMessage) {
-        try {
-            synchronized(output) {
-                Varint.writeMessage(output, msg.toByteArray())
+    /**
+     * Write one message. Returns false when the write failed — the socket
+     * is dead and the session is lost. Callers must treat false as a lost
+     * session, never as a silent no-op.
+     */
+    private fun send(msg: RemoteMessage): Boolean {
+        val out = output ?: return false
+        return try {
+            synchronized(out) {
+                Varint.writeMessage(out, msg.toByteArray())
             }
+            true
         } catch (_: Exception) {
             setState(AtvRemoteState.Disconnected("write error"))
+            false
         }
     }
 
     fun close() {
+        // Detach first: a deliberate close must not look like a lost
+        // session to whoever was listening.
+        onStateChanged = null
         readJob?.cancel()
         try {
-            socket.close()
+            socket?.close()
         } catch (_: Exception) {
         }
+        socket = null
+        input = null
+        output = null
     }
 }

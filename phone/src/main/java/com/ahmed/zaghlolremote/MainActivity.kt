@@ -3,6 +3,7 @@ package com.ahmed.zaghlolremote
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +54,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ahmed.zaghlolremote.ui.ButtonBorder
+import com.ahmed.zaghlolremote.ui.ConnectedGreen
+import com.ahmed.zaghlolremote.ui.DisconnectedRed
+import com.ahmed.zaghlolremote.ui.DpadSurface
+import com.ahmed.zaghlolremote.ui.TealAccent
+import com.ahmed.zaghlolremote.ui.TealDarkText
 import com.ahmed.zaghlolremote.ui.ZaghlolRemoteTheme
 
 class MainActivity : ComponentActivity() {
@@ -316,6 +324,7 @@ private fun PairingScreen(vm: RemoteViewModel, tv: TvTarget) {
 @Composable
 private fun RemoteScreen(vm: RemoteViewModel, tv: TvTarget) {
     val status by vm.statusMessage.collectAsStateWithLifecycle()
+    val connected by vm.connected.collectAsStateWithLifecycle()
     val customApps by vm.customApps.collectAsStateWithLifecycle()
     val apps = RemoteViewModel.CURATED_APPS +
         customApps.map { AppShortcut(it.label, it.packageName, true) }
@@ -336,22 +345,53 @@ private fun RemoteScreen(vm: RemoteViewModel, tv: TvTarget) {
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Live connection dot: green ONLY while the session is really
+            // alive. v2.0.2 showed a permanent "متصل" even after the
+            // session had died — the buttons then did nothing.
             Box(
                 modifier = Modifier
                     .size(10.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    .background(if (connected) ConnectedGreen else DisconnectedRed, CircleShape)
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(tv.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("متصل", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
+                Text(
+                    if (connected) "متصل" else "غير متصل",
+                    fontSize = 13.sp,
+                    color = if (connected) ConnectedGreen else DisconnectedRed
+                )
+            }
+            if (!connected) {
+                TextButton(onClick = { vm.reconnect() }) { Text("إعادة الاتصال") }
             }
             TextButton(onClick = { vm.disconnect() }) { Text("قطع الاتصال") }
+        }
+        if (!connected) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "انقطع الاتصال بالشاشة — الأزرار مش هتشتغل لحد ما يرجع.",
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { vm.reconnect() }) { Text("إعادة الاتصال") }
+                }
+            }
         }
         StatusLine(status) { vm.dismissStatus() }
         Spacer(Modifier.height(12.dp))
 
-        // D-pad
+        // D-pad — dark slate discs, white chevrons, subtle border.
         Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
             RemoteKeyButton("▲", "DPAD_UP", vm)
         }
@@ -361,7 +401,10 @@ private fun RemoteScreen(vm: RemoteViewModel, tv: TvTarget) {
             Button(
                 onClick = { vm.sendKey("DPAD_CENTER") },
                 modifier = Modifier.size(76.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TealAccent,
+                    contentColor = TealDarkText
+                )
             ) { Text("OK", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(8.dp))
             RemoteKeyButton("▶", "DPAD_RIGHT", vm)
@@ -490,7 +533,12 @@ private fun RemoteScreen(vm: RemoteViewModel, tv: TvTarget) {
 private fun RemoteKeyButton(label: String, keyName: String, vm: RemoteViewModel) {
     Button(
         onClick = { vm.sendKey(keyName) },
-        modifier = Modifier.size(76.dp)
+        modifier = Modifier.size(76.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = DpadSurface,
+            contentColor = Color.White
+        ),
+        border = BorderStroke(1.dp, ButtonBorder)
     ) {
         Text(label, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }

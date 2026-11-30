@@ -2,7 +2,7 @@
 
 Two ways to use it — pick the one that feels normal to you:
 
-## 1. Phone app (v2.0.2, recommended)
+## 1. Phone app (v2.0.3, recommended)
 
 The normal remote-app flow, like the Google TV app:
 
@@ -66,6 +66,14 @@ messages). The Kotlin port in this repo follows the same message flow.
 
 ## Versions
 
+- **v2.0.3** — phone app: fixes dead buttons after pairing — the remote
+  session used to die silently while the screen kept showing a stale
+  "متصل" (the bridge never heard the socket die). Now the session is
+  watched live (TV's ~5s ping heartbeat + 20s read timeout), a lost
+  session shows "غير متصل" with one automatic reconnect and a manual
+  "إعادة الاتصال" button, and a failed key/text/app send says so instead
+  of silently doing nothing. Also a full restyle: dark slate theme, white
+  chevrons on dark D-pad discs, one teal accent — no more red buttons.
 - **v2.0.2** — phone app: tapping a TV opens the pairing screen
   immediately (large PIN field, auto-focus + keyboard, live status,
   errors with retry on the screen); never-paired TVs go straight to

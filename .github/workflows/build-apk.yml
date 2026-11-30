@@ -56,21 +56,23 @@ jobs:
           path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error
 
-      - name: Publish release v2.0.2 (phone app)
+      - name: Publish release v2.0.3 (phone app)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.2
-          name: Zaghlol Remote for Phone v2.0.2
+          tag_name: v2.0.3
+          name: Zaghlol Remote for Phone v2.0.3
           body: |
-            Zaghlol Remote for Phone v2.0.2 — fixes the pairing-screen navigation bug from v2.0.1.
+            Zaghlol Remote for Phone v2.0.3 — fixes dead buttons after pairing, and restyles the whole app.
 
-            What was wrong: tapping a discovered TV only started pairing in the background. The phone stayed on the discovery screen while the TV already showed its pairing code — there was nowhere to type it. Cause: navigation to the PIN screen was gated on an async state that only fired after a futile ~8-second remote-session attempt (an unpaired certificate can never open a remote session), and any error in that chain silently dropped the user back to discovery.
+            What was wrong: pairing worked and the remote screen said "متصل", but NO button did anything on the TV. Cause: the remote session (port 6466) died silently right after the TV sent remote_start — and the app never noticed. The bridge only ever read the socket's Disconnected event through a dead local flag inside the connect attempt, so it kept reporting Ready forever while every key press failed silently into a dead socket. The "متصل" label was hardcoded text, not a live state.
 
-            What changed: tapping a TV (or connecting by manual IP) now opens the pairing screen IMMEDIATELY, with a large clearly-labelled PIN field that auto-focuses and pops the keyboard, a live connection status, and a back/cancel button. For a never-paired TV the app now goes straight to pairing instead of wasting 8 seconds on a remote session that cannot succeed. Handshake errors are shown ON the pairing screen with a retry button (wrong PIN: clear message + retry on the same screen; TV disconnect mid-pairing: message + try again). No protocol, discovery, or certificate changes.
+            What changed (session): the bridge now listens to the remote client for the WHOLE life of the session. It watches the TV's ~5-second ping heartbeat (15s of silence = dead session) and the socket has a 20s read timeout, so a dead session is detected in seconds. A lost session shows "غير متصل" with one automatic reconnect and a manual "إعادة الاتصال" button on the remote screen — never a stale "متصل". A failed key/text/app send now says so in Arabic and kicks off a reconnect instead of silently doing nothing. The connect itself retries once if the session comes up and dies immediately. Handshake, key messages, text (IME batch edit) and app deep links are unchanged — they already matched the androidtvremote2 reference byte for byte.
+
+            What changed (look): full restyle — dark slate-navy theme like Zaghlol Player, white chevrons on dark D-pad discs with a subtle border, one restrained teal accent for the OK button and primary actions only. No more bright red buttons with blue triangles.
 
             Same normal flow: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the 6-digit pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC. Pairing is saved per TV; each family member installs the same APK and pairs once.
 
-            Try now: open the app, tap SHARP Android TV — the pairing screen opens right away — type the code shown on the TV.
+            Try now: open the app, tap SHARP Android TV — the remote screen should show a green "متصل" — press a D-pad key and the TV should respond.
 
             Not tested on a real TV/phone here — the first live run on the Sharp is the real test.
           files: |

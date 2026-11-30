@@ -94,6 +94,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val _pairingError = MutableStateFlow<String?>(null)
     val pairingError: StateFlow<String?> = _pairingError.asStateFlow()
 
+    /** True ONLY while the remote session is actually alive — driven by
+     *  the bridge, not a static label. v2.0.2 showed a hardcoded "متصل"
+     *  even after the session had died, so every button silently did
+     *  nothing. Now the header shows "غير متصل" + a reconnect button the
+     *  moment the session is lost. */
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
     private val _customApps = MutableStateFlow<List<CustomApp>>(emptyList())
     val customApps: StateFlow<List<CustomApp>> = _customApps.asStateFlow()
 
@@ -155,12 +163,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         _statusMessage.value = null
                         _pairingAwaitingPin.value = false
                         _pairingError.value = null
+                        _connected.value = true
                         _screen.value = Screen.Remote(tv)
                     }
                     is PhoneBridgeState.PairingAwaitingPin -> {
                         _pairingAwaitingPin.value = true
                         _pairingError.value = null
+                        _connected.value = false
                         _screen.value = Screen.Pairing(tv)
+                    }
+                    is PhoneBridgeState.SessionLost -> {
+                        // The session was up and then died. Stay on the
+                        // remote screen, but flip the header to "غير متصل"
+                        // with a reconnect button — never a stale "متصل".
+                        _connected.value = false
+                        _statusMessage.value = state.message
                     }
                     is PhoneBridgeState.NeedsPairing, is PhoneBridgeState.Connecting -> {
                         _pairingAwaitingPin.value = false
@@ -169,6 +186,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     is PhoneBridgeState.Error -> {
                         _pairingAwaitingPin.value = false
+                        _connected.value = false
                         if (_screen.value is Screen.Pairing) {
                             // Show the error ON the pairing screen (with
                             // retry) — never silently drop back to discovery
@@ -217,6 +235,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         bridge?.retryPairing()
     }
 
+    /** Manual reconnect from the remote screen ("إعادة الاتصال") — the
+     *  bridge retries the remote session, and falls back to pairing if
+     *  the TV forgot our certificate. */
+    fun reconnect() {
+        _statusMessage.value = null
+        bridge?.reconnect()
+    }
+
     fun sendKey(keyName: String) {
         val (ok, message) = bridge?.sendKey(keyName) ?: (false to "الريموت مش متصل")
         if (!ok) _statusMessage.value = message
@@ -243,6 +269,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _pairingAwaitingPin.value = false
         _pairingError.value = null
         _pinError.value = null
+        _connected.value = false
         _screen.value = Screen.Discovery
         _pairedTvs.value = pairedStore.load()
         discovery.start()
