@@ -45,6 +45,24 @@ class AtvBridge(private val context: Context) {
         const val REMOTE_PORT = 6466
         const val PAIRING_PORT = 6467
         private const val READY_TIMEOUT_MS = 8000L
+
+        val KEY_MAP: Map<String, RemoteKeyCode> = mapOf(
+            "DPAD_UP" to RemoteKeyCode.KEYCODE_DPAD_UP,
+            "DPAD_DOWN" to RemoteKeyCode.KEYCODE_DPAD_DOWN,
+            "DPAD_LEFT" to RemoteKeyCode.KEYCODE_DPAD_LEFT,
+            "DPAD_RIGHT" to RemoteKeyCode.KEYCODE_DPAD_RIGHT,
+            "DPAD_CENTER" to RemoteKeyCode.KEYCODE_DPAD_CENTER,
+            "BACK" to RemoteKeyCode.KEYCODE_BACK,
+            "HOME" to RemoteKeyCode.KEYCODE_HOME,
+            "VOLUME_UP" to RemoteKeyCode.KEYCODE_VOLUME_UP,
+            "VOLUME_DOWN" to RemoteKeyCode.KEYCODE_VOLUME_DOWN,
+            "VOLUME_MUTE" to RemoteKeyCode.KEYCODE_VOLUME_MUTE,
+            "POWER" to RemoteKeyCode.KEYCODE_POWER,
+            "MEDIA_PLAY_PAUSE" to RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE,
+            "MENU" to RemoteKeyCode.KEYCODE_MENU,
+            "GUIDE" to RemoteKeyCode.KEYCODE_GUIDE,
+            "DEL" to RemoteKeyCode.KEYCODE_DEL
+        )
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -251,25 +269,5 @@ class AtvBridge(private val context: Context) {
     fun close() {
         remote?.close()
         pairing?.close()
-    }
-
-    companion object {
-        val KEY_MAP: Map<String, RemoteKeyCode> = mapOf(
-            "DPAD_UP" to RemoteKeyCode.KEYCODE_DPAD_UP,
-            "DPAD_DOWN" to RemoteKeyCode.KEYCODE_DPAD_DOWN,
-            "DPAD_LEFT" to RemoteKeyCode.KEYCODE_DPAD_LEFT,
-            "DPAD_RIGHT" to RemoteKeyCode.KEYCODE_DPAD_RIGHT,
-            "DPAD_CENTER" to RemoteKeyCode.KEYCODE_DPAD_CENTER,
-            "BACK" to RemoteKeyCode.KEYCODE_BACK,
-            "HOME" to RemoteKeyCode.KEYCODE_HOME,
-            "VOLUME_UP" to RemoteKeyCode.KEYCODE_VOLUME_UP,
-            "VOLUME_DOWN" to RemoteKeyCode.KEYCODE_VOLUME_DOWN,
-            "VOLUME_MUTE" to RemoteKeyCode.KEYCODE_VOLUME_MUTE,
-            "POWER" to RemoteKeyCode.KEYCODE_POWER,
-            "MEDIA_PLAY_PAUSE" to RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE,
-            "MENU" to RemoteKeyCode.KEYCODE_MENU,
-            "GUIDE" to RemoteKeyCode.KEYCODE_GUIDE,
-            "DEL" to RemoteKeyCode.KEYCODE_DEL
-        )
     }
 }
