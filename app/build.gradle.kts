@@ -55,7 +55,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     // Tiny embedded HTTP server (serves the remote web UI + API)
-    implementation("org.nanohttpd:nanohttpd:2.3.2")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     // QR code rendering for the on-screen URL (ZXing core only)
     implementation("com.google.zxing:core:3.5.3")
