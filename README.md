@@ -1,21 +1,51 @@
-# Zaghlol Remote for Android TV
+# Zaghlol Remote — a remote control for your Android TV
 
-A remote control for your Android TV that the whole family can use from any
-phone browser — **no app install needed on their phones**.
+Two ways to use it — pick the one that feels normal to you:
 
-## How it works
+## 1. Phone app (v2.0.0, recommended)
 
-- A small companion app runs on the TV and serves the remote web UI over the
-  home Wi-Fi at `http://<TV-IP>:8080`. The TV shows the address and a QR
-  code — anyone scans it and gets the remote.
-- The TV app talks to the TV's built-in **Android TV Remote Service v2**
-  (the same protocol the official Google TV app uses, ports 6466/6467)
-  over localhost. No ADB, no developer options, no PC.
-- The web remote (Arabic RTL, dark, big touch buttons) has: D-pad + OK,
-  Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from
-  the phone keyboard, and a launcher grid with the TV's real installed apps.
+The normal remote-app flow, like the Google TV app:
 
-## API (served by the TV on port 8080)
+1. Install the APK on your phone (OPPO Find X5 or any Android phone).
+2. Open it on the same Wi-Fi as the TV — your TV appears in the list.
+3. Tap the TV, type the 6-digit pairing code shown on the TV screen.
+4. Done — the remote works from then on, and reconnects automatically.
+
+Each family member installs the same APK on their own phone and pairs
+once. No app on the TV, no ADB, no PC, no developer options.
+
+The phone app (Kotlin + Jetpack Compose, Arabic RTL, dark) has: D-pad +
+OK, Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input
+from the phone keyboard, and an app launcher.
+
+Discovery is mDNS/NSD (`_androidtvremote2._tcp`, plus
+`_androidtvremote._tcp` for older TVs); manual IP entry is available if
+discovery finds nothing. Pairing uses the OFFICIAL Android TV Remote
+Service v2 protocol (Polo pairing on port 6467, protobuf remote session
+on 6466), with the client certificate persisted per TV so pairing is
+once-only. Supports more than one paired TV.
+
+**One limitation of the phone app:** the official protocol has no
+"list installed apps" call, so the launcher is a curated list (YouTube,
+Netflix, Prime Video, Disney+, Shahid, Zaghlol Player) launched via
+`android-app://<package>` deep links, plus add-by-package-name for any
+other app.
+
+## 2. TV bridge app (v1.1.0, alternative)
+
+A small companion app runs on the TV and serves the remote web UI over
+the home Wi-Fi at `http://<TV-IP>:8080`. The TV shows the address and a
+QR code — anyone scans it and gets the remote from any phone browser,
+no install on their phones.
+
+Same official protocol, but the bridge runs on the TV itself and talks
+to the TV's remote service over localhost. Setup: sideload the APK on
+the TV, type the 6-digit code shown on the TV (on the TV or on the phone
+web page), done. Its advantage over the phone app: the launcher grid
+shows the TV's **real installed apps**, because the bridge reads the
+TV's PackageManager directly.
+
+API (served by the TV on port 8080):
 
 - `GET /` — the remote UI (single self-contained HTML page)
 - `GET /api/status` — `{connected, state, pairingNeeded, pairingError, ip, url}`
@@ -25,19 +55,6 @@ phone browser — **no app install needed on their phones**.
 - `POST /api/app` — `{"package": "..."}` → app deep-link launch
 - `POST /api/pair` — `{"pin": "A1B2C3"}` → submit the on-screen pairing code
 - `POST /api/repair` — restart the pairing handshake from scratch
-
-## One-time setup (Sharp 4T-C55DL6EX, Android 10)
-
-1. Sideload the APK on the TV (Downloader app, USB stick, or Send Files
-   to TV) and open it.
-2. A 6-digit pairing code appears on the TV screen.
-3. Type the code in the app on the TV, or on your phone at the remote
-   web page (`http://<TV-IP>:8080`).
-4. Done — the pairing certificate is saved, so it is asked only once.
-   No PC, no `adb tcpip`, no developer options.
-
-The app auto-starts on boot (foreground service), so the remote stays
-available after a restart.
 
 ## Protocol
 
@@ -49,11 +66,17 @@ messages). The Kotlin port in this repo follows the same message flow.
 
 ## Versions
 
-- **v1.1.0** — official Android TV Remote protocol (pairing code, no ADB).
+- **v2.0.0** — phone app: discovery + pairing + native remote UI.
+  The main deliverable.
+- **v1.1.0** — TV bridge app: official Android TV Remote protocol
+  (pairing code, no ADB), remote served as a web page from the TV.
 - **v1.0.0** — first version, driven through the TV's local ADB daemon
   (needed a one-time `adb tcpip 5555` from a PC). Kept as a fallback.
 
 ## Build
 
-Kotlin + Jetpack Compose, minSdk 23, targetSdk 34. The GitHub Actions
-workflow builds the debug APK and publishes it as a release.
+Two Gradle modules in one repo: `:app` (TV bridge, minSdk 23) and
+`:phone` (phone app, minSdk 24), both targetSdk 34. The GitHub Actions
+workflow builds both debug APKs and publishes the phone APK as the
+release. Neither build has been tested on a real TV or phone here —
+the first live run on the Sharp 4T-C55DL6EX (Android 10) is the real test.

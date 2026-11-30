@@ -1,4 +1,4 @@
-name: Build Zaghlol Remote TV APK
+name: Build Zaghlol Remote APKs
 
 on:
   workflow_dispatch:
@@ -30,48 +30,55 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build debug APKs (TV bridge + phone app)
+        run: gradle :app:assembleDebug :phone:assembleDebug --stacktrace
 
-      - name: Verify APK
+      - name: Verify APKs
         run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          ls -lh "$APK"
           AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt2"
-          "$AAPT" dump badging "$APK" | grep -E "^(package|application|launchable-activity)"
-          sha256sum "$APK"
+          for APK in app/build/outputs/apk/debug/app-debug.apk phone/build/outputs/apk/debug/app-debug.apk; do
+            ls -lh "$APK"
+            "$AAPT" dump badging "$APK" | grep -E "^(package|application|launchable-activity)"
+            sha256sum "$APK"
+          done
 
-      - name: Upload APK
+      - name: Upload TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: zaghlol-remote-debug-apk
+          name: zaghlol-remote-tv-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publish release v1.1.0
+      - name: Upload phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zaghlol-remote-phone-debug-apk
+          path: phone/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish release v2.0.0 (phone app)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Zaghlol Remote for Android TV v1.1.0
+          tag_name: v2.0.0
+          name: Zaghlol Remote for Phone v2.0.0
           body: |
-            Zaghlol Remote for Android TV v1.1.0 — a remote control for your Android TV that the whole family can use from any phone browser, no app install needed on their phones.
-
-            What's new in v1.1.0: the transport is now the OFFICIAL Android TV Remote protocol (the same one the Google TV app uses) — pairing code on the TV screen, no ADB, no PC, no developer options. v1.0.0 (ADB version) stays released as a fallback.
+            Zaghlol Remote for Phone v2.0.0 — the normal remote-app flow: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC.
 
             How it works:
-            - A small companion app runs on the TV and serves the remote web UI over the home Wi-Fi (http://<TV-IP>:8080). The TV shows the address and a QR code — anyone scans it and gets the remote.
-            - The TV app connects to the TV's built-in Android TV Remote Service (ports 6466/6467) over localhost and relays commands through it: D-pad + OK, Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from the phone keyboard, and a launcher grid with the TV's real installed apps.
-            - Web remote (Arabic RTL, dark, big touch buttons).
+            - Discovers TVs on the home Wi-Fi via mDNS/NSD (`_androidtvremote2._tcp`, with `_androidtvremote._tcp` for older TVs). Manual IP entry is available if discovery finds nothing.
+            - Pairs with the TV using the OFFICIAL Android TV Remote Service v2 protocol (Polo pairing on port 6467, remote session on 6466) — the same one the Google TV app uses. The 6-digit code appears on the TV screen; type it once in the phone app and pairing is saved.
+            - Remote (Arabic RTL, dark): D-pad + OK, Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from the phone keyboard, and an app launcher.
+            - App launcher is a curated list (YouTube, Netflix, Prime Video, Disney+, Shahid, Zaghlol Player) launched via `android-app://<package>` deep links, plus add-by-package-name for any other app. Note: the official protocol has no "list installed apps" call, so the phone app cannot show the TV's real app list — the TV bridge app (v1.1.0, still released) can, because it reads the TV's PackageManager directly.
+            - Pairing is saved per TV (client certificate persisted), so the app reconnects automatically on open. Supports more than one paired TV; "forget TV" re-pairs from scratch.
+            - Each family member installs the same APK on their own phone and pairs once.
 
             One-time setup (Sharp 4T-C55DL6EX, Android 10):
-            1. Sideload the APK on the TV (Downloader app, USB stick, or Send Files to TV) and open it.
-            2. A 6-digit pairing code appears on the TV screen.
-            3. Type the code in the app on the TV, or on your phone at the remote web page.
-            4. Done — the pairing is saved and asked only once.
+            1. Install the APK on your phone (allow install from unknown sources for the installing app).
+            2. Open it on the same Wi-Fi as the TV — your TV appears in the list.
+            3. Tap the TV, type the 6-digit code shown on the TV screen.
+            4. Done — the remote works from then on.
 
-            The app auto-starts on boot (foreground service), so the remote stays available after a restart.
-
-            Not tested on a real TV yet — the first live run on the Sharp is the real test. If the TV's remote service refuses the localhost connection or the pairing handshake differs on Android 10, v1.0.0 remains available as a fallback.
+            Not tested on a real TV yet — the first live run on the Sharp is the real test. If the TV does not advertise the discovery service, use manual IP entry. If the pairing handshake differs on Android 10, the app shows the error on screen.
           files: |
-            app/build/outputs/apk/debug/app-debug.apk
+            phone/build/outputs/apk/debug/app-debug.apk
           fail_on_unmatched_files: true

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "ZaghlolRemote"
 include(":app")
+include(":phone")
