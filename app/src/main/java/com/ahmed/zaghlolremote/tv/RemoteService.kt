@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Foreground service that keeps the remote HTTP server alive.
+ * Foreground service that keeps the remote HTTP server alive and the
+ * Android TV Remote Service connection up.
  * Started by MainActivity and again on BOOT_COMPLETED so the remote
  * works without opening the app after every TV restart.
  */
@@ -33,8 +34,11 @@ class RemoteService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL_ID = "zaghlol-remote"
 
-        private val _adbStatus = MutableStateFlow(AdbStatus.ERROR)
-        val adbStatus: StateFlow<AdbStatus> = _adbStatus.asStateFlow()
+        private val _bridgeState = MutableStateFlow<BridgeState>(BridgeState.Connecting)
+        val bridgeState: StateFlow<BridgeState> = _bridgeState.asStateFlow()
+
+        private val _pairingError = MutableStateFlow<String?>(null)
+        val pairingError: StateFlow<String?> = _pairingError.asStateFlow()
 
         private val _serverRunning = MutableStateFlow(false)
         val serverRunning: StateFlow<Boolean> = _serverRunning.asStateFlow()
@@ -43,6 +47,10 @@ class RemoteService : Service() {
         val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
         private val retryRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+        @Volatile
+        var instance: RemoteService? = null
+            private set
 
         fun requestRetry() {
             retryRequests.tryEmit(Unit)
@@ -59,12 +67,13 @@ class RemoteService : Service() {
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private lateinit var adb: AdbClient
+    private lateinit var bridge: AtvBridge
     private var server: RemoteServer? = null
 
     override fun onCreate() {
         super.onCreate()
-        adb = AdbClient(AdbKeyStore(applicationContext))
+        instance = this
+        bridge = AtvBridge(applicationContext)
         createNotificationChannel()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -78,11 +87,19 @@ class RemoteService : Service() {
         }
         startServer()
         scope.launch {
+            bridge.state.collect { _bridgeState.value = it }
+        }
+        scope.launch {
+            bridge.pairingError.collect { _pairingError.value = it }
+        }
+        bridge.ensureConnected()
+        scope.launch {
             while (true) {
-                try {
-                    _adbStatus.value = adb.testConnection(3000)
-                } catch (_: Exception) {
-                    _adbStatus.value = AdbStatus.ERROR
+                // Keep the connection alive; retry if it dropped.
+                if (_bridgeState.value !is BridgeState.Ready &&
+                    _bridgeState.value !is BridgeState.PairingAwaitingPin
+                ) {
+                    bridge.ensureConnected()
                 }
                 if (server == null) startServer()
                 // Wait 15s, or until the UI asks for an immediate retry.
@@ -93,7 +110,7 @@ class RemoteService : Service() {
 
     private fun startServer() {
         try {
-            val srv = RemoteServer(applicationContext, adb, RemoteServer.PORT)
+            val srv = RemoteServer(applicationContext, bridge, RemoteServer.PORT)
             srv.start()
             server = srv
             _serverRunning.value = true
@@ -101,6 +118,18 @@ class RemoteService : Service() {
         } catch (e: Exception) {
             _serverRunning.value = false
         }
+    }
+
+    fun submitPin(pin: String, onResult: (Boolean, String) -> Unit) {
+        bridge.submitPin(pin, onResult)
+    }
+
+    fun resetPairing() {
+        bridge.resetPairing()
+    }
+
+    fun retryPairing() {
+        bridge.retryPairing()
     }
 
     private fun createNotificationChannel() {
@@ -129,11 +158,13 @@ class RemoteService : Service() {
     }
 
     override fun onDestroy() {
+        instance = null
         try {
             server?.stop()
         } catch (_: Exception) {
         }
         server = null
+        bridge.close()
         scope.cancel()
         super.onDestroy()
     }

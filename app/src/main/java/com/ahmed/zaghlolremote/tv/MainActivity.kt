@@ -20,19 +20,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmed.zaghlolremote.tv.ui.ZaghlolRemoteTheme
@@ -66,21 +72,22 @@ private fun qrBitmap(text: String, size: Int = 480): Bitmap {
 
 @Composable
 private fun RemoteScreen() {
-    val adbStatus by RemoteService.adbStatus.collectAsState()
+    val bridgeState by RemoteService.bridgeState.collectAsState()
+    val pairingError by RemoteService.pairingError.collectAsState()
     val serverRunning by RemoteService.serverRunning.collectAsState()
     val serverUrl by RemoteService.serverUrl.collectAsState()
     val scroll = rememberScrollState()
 
-    val statusText = when (adbStatus) {
-        AdbStatus.CONNECTED -> "متصل بـ ADB ✓ — الريموت جاهز"
-        AdbStatus.NOT_LISTENING -> "غير متصل — المنفذ 5555 مغلق (شغّل adb tcpip 5555 من الكمبيوتر)"
-        AdbStatus.AUTH_PENDING -> "بانتظار الموافقة — وافق على «السماح بتصحيح USB» على الشاشة"
-        AdbStatus.ERROR -> "تعذر الاتصال بـ ADB"
-    }
-    val statusColor = when (adbStatus) {
-        AdbStatus.CONNECTED -> Color(0xFF22C55E)
-        AdbStatus.AUTH_PENDING -> Color(0xFFF59E0B)
-        else -> Color(0xFFEF4444)
+    var pin by remember { mutableStateOf("") }
+    var pinMessage by remember { mutableStateOf("") }
+    var pinBusy by remember { mutableStateOf(false) }
+
+    val (statusText, statusColor) = when (bridgeState) {
+        is BridgeState.Ready -> "متصل بالشاشة ✓ — الريموت جاهز" to Color(0xFF22C55E)
+        is BridgeState.PairingAwaitingPin -> "اكتب كود الاقتران اللي ظاهر على الشاشة" to Color(0xFFF59E0B)
+        is BridgeState.NeedsPairing -> "جارٍ بدء الاقتران مع الشاشة…" to Color(0xFFF59E0B)
+        is BridgeState.Connecting -> "جارٍ الاتصال بخدمة الريموت…" to Color(0xFFF59E0B)
+        is BridgeState.Error -> "تعذر الاتصال — ${(bridgeState as BridgeState.Error).message}" to Color(0xFFEF4444)
     }
 
     Column(
@@ -109,6 +116,60 @@ private fun RemoteScreen() {
         }
         Spacer(Modifier.height(20.dp))
 
+        if (bridgeState is BridgeState.PairingAwaitingPin) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF151A2E), RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "ظهر كود من 6 حروف على الشاشة — اكتبه هنا أو من موبايلك على نفس الرابط:",
+                    fontSize = 19.sp, color = Color.White
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { if (it.length <= 6) pin = it.uppercase() },
+                    label = { Text("كود الاقتران") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    colors = TextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = Color(0xFF9AA0B5),
+                        unfocusedLabelColor = Color(0xFF9AA0B5),
+                        focusedContainerColor = Color(0xFF0B0E1A),
+                        unfocusedContainerColor = Color(0xFF0B0E1A)
+                    ),
+                    modifier = Modifier.fillMaxWidth(0.6f)
+                )
+                Button(
+                    onClick = {
+                        pinBusy = true
+                        pinMessage = ""
+                        RemoteService.instance?.submitPin(pin) { ok, msg ->
+                            pinBusy = false
+                            pinMessage = msg
+                            if (ok) pin = ""
+                        } ?: run { pinBusy = false; pinMessage = "الخدمة مش شغالة" }
+                    },
+                    enabled = !pinBusy && pin.length == 6,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                ) {
+                    Text(if (pinBusy) "جارٍ التأكيد…" else "تأكيد الكود", fontSize = 20.sp, modifier = Modifier.padding(8.dp))
+                }
+                if (pinMessage.isNotEmpty()) {
+                    Text(pinMessage, fontSize = 18.sp, color = Color(0xFFF59E0B))
+                }
+                if (!pairingError.isNullOrEmpty()) {
+                    Text(pairingError!!, fontSize = 18.sp, color = Color(0xFFEF4444))
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+
         if (serverRunning && serverUrl.isNotEmpty()) {
             val bitmap = remember(serverUrl) { qrBitmap(serverUrl) }
             Box(
@@ -134,11 +195,19 @@ private fun RemoteScreen() {
 
         Spacer(Modifier.height(24.dp))
 
-        Button(
-            onClick = { RemoteService.requestRetry() },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-        ) {
-            Text("إعادة المحاولة", fontSize = 20.sp, modifier = Modifier.padding(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = { RemoteService.requestRetry() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+            ) {
+                Text("إعادة المحاولة", fontSize = 20.sp, modifier = Modifier.padding(8.dp))
+            }
+            Button(
+                onClick = { RemoteService.instance?.resetPairing() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF232947))
+            ) {
+                Text("إعادة الاقتران", fontSize = 20.sp, modifier = Modifier.padding(8.dp))
+            }
         }
 
         Spacer(Modifier.height(24.dp))
@@ -150,12 +219,11 @@ private fun RemoteScreen() {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("الإعداد لمرة واحدة (أندرويد 10):", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("1. الإعدادات ← تفضيلات الجهاز ← حول ← اضغط «النسخة» 7 مرات لتفعيل خيارات المطوّر.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
-            Text("2. خيارات المطوّر ← فعّل «تصحيح USB».", fontSize = 18.sp, color = Color(0xFFC8CDDD))
-            Text("3. من كمبيوتر على نفس الواي فاي: adb connect <IP-الشاشة>:5555 ثم adb tcpip 5555", fontSize = 18.sp, color = Color(0xFFC8CDDD))
-            Text("4. وافق على «السماح بتصحيح USB» على الشاشة وعلّم «السماح دائمًا».", fontSize = 18.sp, color = Color(0xFFC8CDDD))
-            Text("5. لو الشاشة اتقفلت تمامًا واتفتحت تاني، كرر الخطوة 3 مرة واحدة.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
+            Text("الإعداد لمرة واحدة:", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("1. نزّل التطبيق على الشاشة وافتحه.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
+            Text("2. هيظهر كود اقتران من 6 حروف على الشاشة.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
+            Text("3. اكتب الكود هنا على الشاشة، أو من موبايلك على رابط الريموت.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
+            Text("4. خلاص — الاقتران بيتحفظ، ومش هتحتاجه تاني. لا كمبيوتر ولا أوامر ADB ولا وضع مطوّر.", fontSize = 18.sp, color = Color(0xFFC8CDDD))
         }
     }
 }

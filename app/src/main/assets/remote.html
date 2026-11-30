@@ -48,6 +48,15 @@
   <div class="sub">التحكم في شاشة شارب من أي موبايل على نفس الواي فاي</div>
   <div class="status"><span class="dot" id="dot"></span><span id="statusText">جارٍ الاتصال بالشاشة…</span></div>
 
+  <div class="card" id="pairCard" style="display:none">
+    <h2>🔐 كود الاقتران</h2>
+    <div style="color:#c8cddd;font-size:14px;margin-bottom:10px">ظهر كود من 6 حروف على الشاشة — اكتبه هنا:</div>
+    <div class="textrow">
+      <input id="pinInput" type="text" placeholder="مثال: A1B2C3" autocomplete="off" maxlength="6">
+      <button id="sendPin">تأكيد</button>
+    </div>
+  </div>
+
   <div class="card">
     <div class="dpad">
       <span></span>
@@ -163,6 +172,19 @@
     if (e.key === 'Enter') document.getElementById('sendText').click();
   });
 
+  document.getElementById('sendPin').addEventListener('click', async () => {
+    const input = document.getElementById('pinInput');
+    const pin = input.value.trim();
+    if (!pin) return;
+    try {
+      const res = await api('/api/pair', { pin });
+      if (res.ok) { input.value = ''; toast('تم الاقتران ✓ الريموت جاهز'); }
+      else toast(res.error || 'الكود غلط — اتأكد من الكود اللي على الشاشة');
+    } catch (e) {
+      toast('تعذر الوصول للتلفزيون — تأكد من الواي فاي');
+    }
+  });
+
   async function loadApps() {
     try {
       const r = await fetch('/api/apps');
@@ -194,14 +216,21 @@
       const d = await r.json();
       const dot = document.getElementById('dot');
       const txt = document.getElementById('statusText');
-      if (d.adbConnected) {
+      const pairCard = document.getElementById('pairCard');
+      if (d.connected) {
         dot.className = 'dot on';
         txt.textContent = 'متصل بالشاشة ✓';
+        pairCard.style.display = 'none';
+      } else if (d.pairingNeeded) {
+        dot.className = 'dot off';
+        txt.textContent = 'اكتب كود الاقتران اللي ظاهر على الشاشة';
+        pairCard.style.display = 'block';
       } else {
         dot.className = 'dot off';
-        txt.textContent = d.adbStatus === 'AUTH_PENDING'
-          ? 'بانتظار الموافقة على إذن تصحيح USB على الشاشة'
+        txt.textContent = d.state === 'ERROR' && d.error
+          ? 'تعذر الاتصال: ' + d.error
           : 'الشاشة غير متصلة — افتح تطبيق الريموت على الشاشة';
+        pairCard.style.display = 'none';
       }
     } catch (e) {
       document.getElementById('dot').className = 'dot off';

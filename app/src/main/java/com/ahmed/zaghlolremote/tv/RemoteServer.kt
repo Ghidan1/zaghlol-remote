@@ -11,31 +11,31 @@ import java.net.NetworkInterface
 
 /**
  * Tiny HTTP server on the TV (port 8080) that serves the remote web UI
- * and executes commands via the local ADB daemon.
+ * and relays commands through the official Android TV Remote Service v2
+ * (the same protocol the Google TV app uses) via AtvBridge.
  *
  * Endpoints:
  *  GET  /            — the remote UI (single self-contained HTML page)
- *  GET  /api/status — {adbConnected, adbStatus, ip, url}
+ *  GET  /api/status — {connected, state, pairingNeeded, pairingError, ip, url}
  *  GET  /api/apps   — installed leanback-launchable apps [{label, package, activity}]
- *  POST /api/key    — {"key": "DPAD_UP"|...} → `input keyevent <KEY>`
- *  POST /api/text   — {"text": "..."} → `input text <escaped>`
- *  POST /api/app    — {"package": "..."} → launch the app
+ *  POST /api/key    — {"key": "DPAD_UP"|...} → remote_key_inject
+ *  POST /api/text   — {"text": "..."} → IME batch edit on the focused field
+ *  POST /api/app    — {"package": "..."} → app deep link launch
+ *  POST /api/pair   — {"pin": "A1B2C3"} → submit the on-screen pairing code
+ *  POST /api/repair — restart the pairing handshake from scratch
  *
  * Fully offline: everything runs on the home Wi-Fi, no internet needed.
+ * No ADB, no developer options, no PC.
  */
 class RemoteServer(
     private val context: Context,
-    private val adb: AdbClient,
+    private val bridge: AtvBridge,
     port: Int = 8080
 ) : NanoHTTPD(port) {
 
     companion object {
         const val PORT = 8080
-        val ALLOWED_KEYS = setOf(
-            "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER",
-            "BACK", "HOME", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_MUTE",
-            "POWER", "MEDIA_PLAY_PAUSE", "MENU", "GUIDE", "DEL"
-        )
+        val ALLOWED_KEYS = AtvBridge.KEY_MAP.keys
     }
 
     private val htmlBytes: ByteArray by lazy {
@@ -108,24 +108,6 @@ class RemoteServer(
         return apps
     }
 
-    private fun findActivity(packageName: String): String? {
-        val apps = listApps()
-        for (i in 0 until apps.length()) {
-            val app = apps.getJSONObject(i)
-            if (app.getString("package") == packageName) return app.getString("activity")
-        }
-        return null
-    }
-
-    /** Escape text for `adb shell input text` (spaces → %s, % → %%, shell single-quotes). */
-    private fun escapeInputText(text: String): String {
-        val converted = text
-            .replace("\n", " ")
-            .replace("%", "%%")
-            .replace(" ", "%s")
-        return "'" + converted.replace("'", "'\\''") + "'"
-    }
-
     override fun serve(session: IHTTPSession): Response {
         if (session.method == Method.OPTIONS) {
             val resp = newFixedLengthResponse(Response.Status.OK, "text/plain", "")
@@ -142,13 +124,23 @@ class RemoteServer(
                     resp
                 }
                 session.uri == "/api/status" && session.method == Method.GET -> {
-                    val status = adb.testConnection(2000)
-                    val ip = localIp()
+                    val state = bridge.state.value
                     val obj = JSONObject()
-                        .put("adbConnected", status == AdbStatus.CONNECTED)
-                        .put("adbStatus", status.name)
-                        .put("ip", ip)
-                        .put("url", "http://$ip:$PORT")
+                        .put("connected", state is BridgeState.Ready)
+                        .put(
+                            "state", when (state) {
+                                is BridgeState.Ready -> "READY"
+                                is BridgeState.PairingAwaitingPin -> "PAIRING_AWAITING_PIN"
+                                is BridgeState.NeedsPairing -> "NEEDS_PAIRING"
+                                is BridgeState.Connecting -> "CONNECTING"
+                                is BridgeState.Error -> "ERROR"
+                            }
+                        )
+                        .put("pairingNeeded", state is BridgeState.PairingAwaitingPin || state is BridgeState.NeedsPairing)
+                        .put("pairingError", bridge.pairingError.value ?: JSONObject.NULL)
+                        .put("error", if (state is BridgeState.Error) state.message else JSONObject.NULL)
+                        .put("ip", localIp())
+                        .put("url", url())
                     jsonResponse(Response.Status.OK, obj)
                 }
                 session.uri == "/api/apps" && session.method == Method.GET -> {
@@ -158,39 +150,44 @@ class RemoteServer(
                     val body = readBody(session)
                     val key = JSONObject(body).optString("key", "")
                     if (key !in ALLOWED_KEYS) return fail("مفتاح غير معروف: $key")
-                    val (success, out) = adb.runShell("input keyevent $key")
-                    if (success) ok() else fail(out)
+                    val (success, err) = bridge.sendKey(key)
+                    if (success) ok() else fail(err)
                 }
                 session.uri == "/api/text" && session.method == Method.POST -> {
                     val body = readBody(session)
                     val text = JSONObject(body).optString("text", "")
                     if (text.isEmpty()) return fail("لا يوجد نص")
-                    val (success, out) = adb.runShell("input text ${escapeInputText(text)}")
-                    if (success) ok() else fail(out)
+                    val (success, err) = bridge.sendText(text)
+                    if (success) ok() else fail(err)
                 }
                 session.uri == "/api/app" && session.method == Method.POST -> {
                     val body = readBody(session)
                     val pkg = JSONObject(body).optString("package", "")
                     if (pkg.isEmpty()) return fail("لا توجد حزمة")
-                    val activity = findActivity(pkg)
-                    val (success, out) = if (activity != null) {
-                        adb.runShell(
-                            "am start -a android.intent.action.MAIN " +
-                                "-c android.intent.category.LEANBACK_LAUNCHER -n $pkg/$activity"
-                        )
-                    } else {
-                        false to "التطبيق غير موجود"
+                    val (success, err) = bridge.launchApp(pkg)
+                    if (success) ok() else fail(err)
+                }
+                session.uri == "/api/pair" && session.method == Method.POST -> {
+                    val body = readBody(session)
+                    val pin = JSONObject(body).optString("pin", "")
+                    if (pin.isEmpty()) return fail("اكتب الكود اللي ظاهر على الشاشة")
+                    // submitPin is async (coroutine); report acceptance now and let
+                    // the status endpoint reflect the result on the next poll.
+                    var resultOk = false
+                    var resultMsg = ""
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    bridge.submitPin(pin) { ok, msg ->
+                        resultOk = ok
+                        resultMsg = msg
+                        latch.countDown()
                     }
-                    if (success && !out.contains("Error:", ignoreCase = true)) {
-                        ok()
-                    } else {
-                        // Fallback: monkey (present on some TVs)
-                        val (ok2, out2) = adb.runShell(
-                            "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1"
-                        )
-                        if (ok2 && !out2.contains("No activities found", ignoreCase = true)) ok()
-                        else fail(out.ifEmpty { out2 })
-                    }
+                    // Wait briefly (pairing round-trip is fast on localhost).
+                    latch.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                    if (resultOk) ok() else fail(resultMsg.ifEmpty { "فشل تأكيد الكود" })
+                }
+                session.uri == "/api/repair" && session.method == Method.POST -> {
+                    bridge.resetPairing()
+                    ok()
                 }
                 else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "not found")
             }

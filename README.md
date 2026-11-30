@@ -8,9 +8,9 @@ phone browser — **no app install needed on their phones**.
 - A small companion app runs on the TV and serves the remote web UI over the
   home Wi-Fi at `http://<TV-IP>:8080`. The TV shows the address and a QR
   code — anyone scans it and gets the remote.
-- The TV app executes commands through the TV's own ADB daemon over
-  localhost (`127.0.0.1:5555`), the same technique LADB-style apps use,
-  because a normal TV app cannot inject system-wide key events.
+- The TV app talks to the TV's built-in **Android TV Remote Service v2**
+  (the same protocol the official Google TV app uses, ports 6466/6467)
+  over localhost. No ADB, no developer options, no PC.
 - The web remote (Arabic RTL, dark, big touch buttons) has: D-pad + OK,
   Back, Home, Menu, Volume +/-, Mute, Power, Play/Pause, text input from
   the phone keyboard, and a launcher grid with the TV's real installed apps.
@@ -18,32 +18,42 @@ phone browser — **no app install needed on their phones**.
 ## API (served by the TV on port 8080)
 
 - `GET /` — the remote UI (single self-contained HTML page)
-- `GET /api/status` — `{adbConnected, adbStatus, ip, url}`
+- `GET /api/status` — `{connected, state, pairingNeeded, pairingError, ip, url}`
 - `GET /api/apps` — installed leanback-launchable apps `[{label, package, activity}]`
-- `POST /api/key` — `{"key": "DPAD_UP"|...}` → `input keyevent <KEY>`
-- `POST /api/text` — `{"text": "..."}` → `input text <escaped>`
-- `POST /api/app` — `{"package": "..."}` → launch the app
+- `POST /api/key` — `{"key": "DPAD_UP"|...}` → remote key inject
+- `POST /api/text` — `{"text": "..."}` → IME batch edit on the focused field
+- `POST /api/app` — `{"package": "..."}` → app deep-link launch
+- `POST /api/pair` — `{"pin": "A1B2C3"}` → submit the on-screen pairing code
+- `POST /api/repair` — restart the pairing handshake from scratch
 
 ## One-time setup (Sharp 4T-C55DL6EX, Android 10)
 
-1. Settings → Device Preferences → About → tap **Build** 7 times to enable
-   Developer options.
-2. Developer options → enable **USB debugging**.
-3. From a PC on the same Wi-Fi:
-   `adb connect <TV-IP>:5555` then `adb tcpip 5555`
-   (or once over USB: `adb tcpip 5555`).
-4. On the TV, accept **"Allow USB debugging?"** and tick
-   **"Always allow from this computer"**.
-5. If the TV is fully powered off and on again, repeat step 3 once.
+1. Sideload the APK on the TV (Downloader app, USB stick, or Send Files
+   to TV) and open it.
+2. A 6-digit pairing code appears on the TV screen.
+3. Type the code in the app on the TV, or on your phone at the remote
+   web page (`http://<TV-IP>:8080`).
+4. Done — the pairing certificate is saved, so it is asked only once.
+   No PC, no `adb tcpip`, no developer options.
 
-Note: Android 10 has no wireless-debugging pairing — the `adb tcpip 5555`
-step above is the whole setup. The app auto-starts on boot (foreground
-service), so the remote stays available after a restart.
+The app auto-starts on boot (foreground service), so the remote stays
+available after a restart.
+
+## Protocol
+
+Android TV Remote Service v2 (Google Polo pairing on 6467 + protobuf
+remote session on 6466), implemented from the open-source reference
+[tronikos/androidtvremote2](https://github.com/tronikos/androidtvremote2)
+(pairing handshake, TLS with a self-signed client certificate, protobuf
+messages). The Kotlin port in this repo follows the same message flow.
+
+## Versions
+
+- **v1.1.0** — official Android TV Remote protocol (pairing code, no ADB).
+- **v1.0.0** — first version, driven through the TV's local ADB daemon
+  (needed a one-time `adb tcpip 5555` from a PC). Kept as a fallback.
 
 ## Build
 
 Kotlin + Jetpack Compose, minSdk 23, targetSdk 34. The GitHub Actions
-workflow builds the debug APK and publishes it as release `v1.0.0`.
-
-Sideload the APK on your Android TV (Downloader app, USB stick, or
-Send Files to TV).
+workflow builds the debug APK and publishes it as a release.
