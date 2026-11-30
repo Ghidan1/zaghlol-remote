@@ -34,13 +34,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
@@ -220,7 +224,19 @@ private fun DiscoveryScreen(vm: RemoteViewModel) {
 @Composable
 private fun PairingScreen(vm: RemoteViewModel, tv: TvTarget) {
     val pinError by vm.pinError.collectAsStateWithLifecycle()
+    val pairingError by vm.pairingError.collectAsStateWithLifecycle()
+    val awaitingPin by vm.pairingAwaitingPin.collectAsStateWithLifecycle()
     var pin by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    // The whole point of this screen: the user must see WHERE the code
+    // goes. Focus the PIN field and pop the keyboard as soon as the
+    // screen opens, so the field is unmistakable.
+    LaunchedEffect(tv) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
 
     Column(
         modifier = Modifier
@@ -229,25 +245,48 @@ private fun PairingScreen(vm: RemoteViewModel, tv: TvTarget) {
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("اقتران بالشاشة", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("الاتصال بالشاشة", fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(tv.name, fontSize = 18.sp)
         Text(tv.host, fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(24.dp))
-        Text(
-            "كود الاقتران ظهر على الشاشة دلوقتي — اكتبه هنا:",
-            fontSize = 16.sp
-        )
+
+        // Live connection status — never leave the user guessing.
+        when {
+            pairingError != null -> {
+                Text(pairingError!!, color = MaterialTheme.colorScheme.error, fontSize = 15.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = { vm.retryPairing() },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("حاول تاني", fontSize = 17.sp) }
+            }
+            awaitingPin -> {
+                Text("الكود ظهر على الشاشة — اكتبه هنا:", fontSize = 16.sp)
+            }
+            else -> {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "جارٍ الاتصال بالشاشة… الكود هيظهر على الشاشة خلال ثواني.",
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             value = pin,
             onValueChange = { v ->
                 pin = v.filter { c -> c.isDigit() || c in 'a'..'f' || c in 'A'..'F' }.take(6)
             },
-            label = { Text("الكود (6 حروف/أرقام)") },
+            label = { Text("كود الاقتران (6 حروف/أرقام)") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
         )
         if (pinError != null) {
             Spacer(Modifier.height(8.dp))
@@ -256,9 +295,17 @@ private fun PairingScreen(vm: RemoteViewModel, tv: TvTarget) {
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = { vm.submitPin(pin) },
-            enabled = pin.length == 6,
+            enabled = pin.length == 6 && awaitingPin,
             modifier = Modifier.fillMaxWidth()
         ) { Text("اقتران", fontSize = 17.sp) }
+        if (!awaitingPin && pairingError == null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "مستني الكود يظهر على الشاشة…",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { vm.retryPairing() }) { Text("الكود مش ظاهر؟ حاول تاني") }
         TextButton(onClick = { vm.disconnect() }) { Text("إلغاء") }

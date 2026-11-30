@@ -2,7 +2,7 @@
 
 Two ways to use it — pick the one that feels normal to you:
 
-## 1. Phone app (v2.0.0, recommended)
+## 1. Phone app (v2.0.2, recommended)
 
 The normal remote-app flow, like the Google TV app:
 
@@ -66,6 +66,12 @@ messages). The Kotlin port in this repo follows the same message flow.
 
 ## Versions
 
+- **v2.0.2** — phone app: tapping a TV opens the pairing screen
+  immediately (large PIN field, auto-focus + keyboard, live status,
+  errors with retry on the screen); never-paired TVs go straight to
+  pairing instead of a futile remote attempt.
+- **v2.0.1** — phone app: fixes the pairing-certificate crash
+  ("cannot create signer ... for provider BC") on stock Android phones.
 - **v2.0.0** — phone app: discovery + pairing + native remote UI.
   The main deliverable.
 - **v1.1.0** — TV bridge app: official Android TV Remote protocol

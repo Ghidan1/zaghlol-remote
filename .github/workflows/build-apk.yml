@@ -56,19 +56,21 @@ jobs:
           path: phone/build/outputs/apk/debug/phone-debug.apk
           if-no-files-found: error
 
-      - name: Publish release v2.0.1 (phone app)
+      - name: Publish release v2.0.2 (phone app)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.1
-          name: Zaghlol Remote for Phone v2.0.1
+          tag_name: v2.0.2
+          name: Zaghlol Remote for Phone v2.0.2
           body: |
-            Zaghlol Remote for Phone v2.0.1 — fixes the pairing-blocking crash from v2.0.0.
+            Zaghlol Remote for Phone v2.0.2 — fixes the pairing-screen navigation bug from v2.0.1.
 
-            What was wrong: on stock Android phones (OPPO Find X5 and others) the app showed "cannot create signer: no such algorithm: SHA256WITHRSA for provider BC" and pairing never started, even though discovery found the TV. Cause: Android ships its own stripped-down provider named "BC" that does not implement SHA256withRSA signing, so the pairing certificate could never be created. The fix signs with the platform default provider first (Conscrypt, which supports it on every stock Android phone), registers the full Bouncy Castle provider at startup as a fallback, and never hard-depends on the "BC" provider name. Certificate failures now show a short Arabic message instead of a raw exception.
+            What was wrong: tapping a discovered TV only started pairing in the background. The phone stayed on the discovery screen while the TV already showed its pairing code — there was nowhere to type it. Cause: navigation to the PIN screen was gated on an async state that only fired after a futile ~8-second remote-session attempt (an unpaired certificate can never open a remote session), and any error in that chain silently dropped the user back to discovery.
 
-            Same normal flow as v2.0.0: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the 6-digit pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC. Pairing is saved per TV; each family member installs the same APK and pairs once.
+            What changed: tapping a TV (or connecting by manual IP) now opens the pairing screen IMMEDIATELY, with a large clearly-labelled PIN field that auto-focuses and pops the keyboard, a live connection status, and a back/cancel button. For a never-paired TV the app now goes straight to pairing instead of wasting 8 seconds on a remote session that cannot succeed. Handshake errors are shown ON the pairing screen with a retry button (wrong PIN: clear message + retry on the same screen; TV disconnect mid-pairing: message + try again). No protocol, discovery, or certificate changes.
 
-            Try now: open the app, tap SHARP Android TV, type the code shown on the TV.
+            Same normal flow: install on your phone, it finds your Android TV on the Wi-Fi, tap it, type the 6-digit pairing code shown on the TV, and the remote just works. No app on the TV, no ADB, no PC. Pairing is saved per TV; each family member installs the same APK and pairs once.
+
+            Try now: open the app, tap SHARP Android TV — the pairing screen opens right away — type the code shown on the TV.
 
             Not tested on a real TV/phone here — the first live run on the Sharp is the real test.
           files: |

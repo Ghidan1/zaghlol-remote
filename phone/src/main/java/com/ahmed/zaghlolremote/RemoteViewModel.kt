@@ -85,6 +85,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val _pinError = MutableStateFlow<String?>(null)
     val pinError: StateFlow<String?> = _pinError.asStateFlow()
 
+    /** True once the TV is showing its pairing code and waiting for it. */
+    private val _pairingAwaitingPin = MutableStateFlow(false)
+    val pairingAwaitingPin: StateFlow<Boolean> = _pairingAwaitingPin.asStateFlow()
+
+    /** A connection/pairing failure to show ON the pairing screen (with
+     *  retry) instead of silently dropping back to discovery. */
+    private val _pairingError = MutableStateFlow<String?>(null)
+    val pairingError: StateFlow<String?> = _pairingError.asStateFlow()
+
     private val _customApps = MutableStateFlow<List<CustomApp>>(emptyList())
     val customApps: StateFlow<List<CustomApp>> = _customApps.asStateFlow()
 
@@ -121,7 +130,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         bridge?.close()
         activeTv = tv
         _pinError.value = null
+        _pairingError.value = null
+        _pairingAwaitingPin.value = false
         if (!auto) _statusMessage.value = null
+        // Navigate NOW, synchronously on tap — never leave the user on the
+        // discovery screen while a connection/pairing is in progress. The
+        // pairing screen shows the live status and the PIN field; the state
+        // flow below flips it to "type the code" as soon as the TV shows
+        // one, or to Remote once connected. (Auto-reconnect on app start
+        // stays quiet on discovery instead.)
+        if (!auto) _screen.value = Screen.Pairing(tv)
+        val knownPaired = pairedStore.load().any { it.certKey == tv.certKey || it.host == tv.host }
         val b = PhoneBridge(appContext, tv.host, tv.certKey, tv.port)
         bridge = b
         stateJob = viewModelScope.launch {
@@ -134,24 +153,38 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         pairedStore.touch(tv.certKey)
                         _pairedTvs.value = pairedStore.load()
                         _statusMessage.value = null
+                        _pairingAwaitingPin.value = false
+                        _pairingError.value = null
                         _screen.value = Screen.Remote(tv)
                     }
                     is PhoneBridgeState.PairingAwaitingPin -> {
+                        _pairingAwaitingPin.value = true
+                        _pairingError.value = null
                         _screen.value = Screen.Pairing(tv)
                     }
-                    is PhoneBridgeState.Error -> {
-                        _statusMessage.value = state.message
-                        if (!auto && _screen.value !is Screen.Pairing) {
-                            _screen.value = Screen.Discovery
-                        }
+                    is PhoneBridgeState.NeedsPairing, is PhoneBridgeState.Connecting -> {
+                        _pairingAwaitingPin.value = false
+                        // Stay on the pairing screen if we're already there;
+                        // its status line says we're still connecting.
                     }
-                    else -> {
-                        // Connecting / NeedsPairing: stay on the current screen.
+                    is PhoneBridgeState.Error -> {
+                        _pairingAwaitingPin.value = false
+                        if (_screen.value is Screen.Pairing) {
+                            // Show the error ON the pairing screen (with
+                            // retry) — never silently drop back to discovery
+                            // in the middle of pairing.
+                            _pairingError.value = state.message
+                        } else {
+                            _statusMessage.value = state.message
+                        }
                     }
                 }
             }
         }
-        b.ensureConnected()
+        // A TV this phone never paired with cannot open a remote session
+        // (unpaired certificate), so skip the futile ~8s remote attempt and
+        // go straight to pairing — the TV shows its code within seconds.
+        b.ensureConnected(skipRemoteAttempt = !auto && !knownPaired)
     }
 
     /** Manual IP fallback when discovery finds nothing. */
@@ -178,6 +211,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retryPairing() {
+        _pinError.value = null
+        _pairingError.value = null
+        _pairingAwaitingPin.value = false
         bridge?.retryPairing()
     }
 
@@ -204,6 +240,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         bridge?.close()
         bridge = null
         activeTv = null
+        _pairingAwaitingPin.value = false
+        _pairingError.value = null
+        _pinError.value = null
         _screen.value = Screen.Discovery
         _pairedTvs.value = pairedStore.load()
         discovery.start()

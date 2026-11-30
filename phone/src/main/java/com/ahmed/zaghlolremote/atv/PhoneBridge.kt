@@ -86,6 +86,11 @@ class PhoneBridge(
     private var remote: AtvRemoteClient? = null
     private var pairing: AtvPairingClient? = null
 
+    /** True once the TV accepted our certificate (submitPin success), even
+     *  if the remote session right after it failed — retry then only needs
+     *  another remote attempt, not a whole new pairing code. */
+    private var pairingCompleted = false
+
     private fun getIdentity(): ClientIdentity {
         var id = identity
         if (id == null) {
@@ -98,8 +103,12 @@ class PhoneBridge(
     val isReady: Boolean
         get() = _state.value is PhoneBridgeState.Ready
 
-    /** Idempotent: connect if needed, start pairing if the TV doesn't trust us yet. */
-    fun ensureConnected() {
+    /** Idempotent: connect if needed, start pairing if the TV doesn't trust us yet.
+     *  [skipRemoteAttempt] goes straight to pairing — for a TV this phone has
+     *  never paired with, an unpaired client certificate can never open a
+     *  remote session, so trying first only burns ~8 seconds staring at the
+     *  discovery screen while nothing visible happens. */
+    fun ensureConnected(skipRemoteAttempt: Boolean = false) {
         scope.launch {
             mutex.withLock {
                 when (_state.value) {
@@ -110,7 +119,7 @@ class PhoneBridge(
                     }
                 }
                 _state.value = PhoneBridgeState.Connecting
-                if (tryRemoteConnect()) {
+                if (!skipRemoteAttempt && tryRemoteConnect()) {
                     _state.value = PhoneBridgeState.Ready
                 } else {
                     startPairing()
@@ -182,6 +191,7 @@ class PhoneBridge(
                 }
                 when (val r = p.submitPin(pin)) {
                     is AtvPairingClient.Result.Success -> {
+                        pairingCompleted = true
                         _pairingError.value = null
                         p.close()
                         pairing = null
@@ -213,6 +223,7 @@ class PhoneBridge(
                 pairing?.close()
                 pairing = null
                 identity = null
+                pairingCompleted = false
                 AtvCertificateStore.clear(context, certKey)
                 _pairingError.value = null
                 _state.value = PhoneBridgeState.Connecting
@@ -225,14 +236,26 @@ class PhoneBridge(
         }
     }
 
-    /** Restart the pairing handshake (e.g. after a failed attempt). */
+    /** Restart the pairing handshake (e.g. after a failed attempt).
+     *  If pairing already succeeded and only the remote session failed,
+     *  just retry the remote session instead of making the user type a
+     *  brand-new code. */
     fun retryPairing() {
         scope.launch {
             mutex.withLock {
                 pairing?.close()
                 pairing = null
                 _pairingError.value = null
-                startPairing()
+                if (pairingCompleted) {
+                    _state.value = PhoneBridgeState.Connecting
+                    if (tryRemoteConnect()) {
+                        _state.value = PhoneBridgeState.Ready
+                    } else {
+                        startPairing()
+                    }
+                } else {
+                    startPairing()
+                }
             }
         }
     }

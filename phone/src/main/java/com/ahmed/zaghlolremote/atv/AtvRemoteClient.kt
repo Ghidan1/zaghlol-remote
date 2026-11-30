@@ -108,7 +108,7 @@ class AtvRemoteClient(
                                     .setUnknown1(1)
                                     .setUnknown2("1")
                                     .setPackageName("zaghlolremote")
-                                    .setAppVersion("2.0.0")
+                                    .setAppVersion("2.0.2")
                                     .build()
                             )
                             .build()
